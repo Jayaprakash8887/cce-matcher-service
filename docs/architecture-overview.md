@@ -182,17 +182,18 @@ See [Kafka Events §5.3](kafka-events.md#52-intelligencetriggerevent-outbound--c
 | Category | Technology | Version | Purpose |
 |---|---|---|---|
 | **Runtime** | Java | 21 LTS | Language runtime |
-| **Framework** | Spring Boot | 3.4.2 | Application framework |
-| **Persistence** | Spring Data JPA / Hibernate | 6.x | ORM and data access |
+| **Framework** | Spring Boot | 4.0.10 | Application framework |
+| **Persistence** | Spring Data JPA / Hibernate | 7.2 | ORM and data access |
 | **Database** | PostgreSQL | 16 | JSONB, GIN indexes |
-| **Migration** | Flyway | 10.x | Schema version management |
-| **JSONB Mapping** | Hibernate 6 `@JdbcTypeCode(SqlTypes.JSON)` | 6.x | Native JPA ↔ PostgreSQL JSONB |
-| **Messaging** | Spring Kafka | 3.x | Event-driven messaging |
-| **FHIR** | HAPI FHIR (R4 structures) | 7.6.0 | FHIR R4 PlanDefinition parsing; FHIR spec version 4.0.1 |
+| **Migration** | Flyway | 11.x | Schema version management |
+| **JSONB Mapping** | Hibernate `@JdbcTypeCode(SqlTypes.JSON)` | 7.2 | Native JPA ↔ PostgreSQL JSONB, read and written with Jackson 3 (`JsonColumnConfig` in cce-common-util) |
+| **Messaging** | Spring Kafka | 4.x | Event-driven messaging |
+| **FHIR** | HAPI FHIR (R4 structures) | 9.0.0 | FHIR R4 PlanDefinition parsing; FHIR spec version 4.0.1 |
 | **Expression** | Apache Johnzon JsonLogic | 2.0.2 | Tier 2 conditional evaluation (JSONLogic) |
-| **Expression** | HAPI FHIRPath | 7.6.0 | Tier 2 conditional evaluation (FHIRPath) |
+| **Expression** | HAPI FHIRPath | 9.0.0 | Tier 2 conditional evaluation (FHIRPath) |
+| **JSON** | Jackson | 3.x | JSON in REST, Kafka and JSONB columns (`tools.jackson`) |
 | **Metrics** | Micrometer + Prometheus | 1.x | Application metrics |
-| **Testing** | JUnit 5 + Mockito | 5.x / 5.x | Unit testing with mocked dependencies |
+| **Testing** | JUnit 6 + Mockito | 6.x / 5.x | Unit testing with mocked dependencies |
 | **Integration testing** | EmbeddedKafka + H2 (PostgreSQL mode) | — | In-process broker and database; no Docker required |
 
 ## 3. Module & Package Structure
