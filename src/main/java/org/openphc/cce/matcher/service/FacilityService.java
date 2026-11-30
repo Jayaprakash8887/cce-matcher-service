@@ -1,6 +1,6 @@
 package org.openphc.cce.matcher.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.openphc.cce.matcher.domain.entity.Facility;
 import org.openphc.cce.matcher.domain.repository.FacilityRepository;
 import org.openphc.cce.common.event.CloudEventMessage;
@@ -188,7 +188,7 @@ public class FacilityService {
 
     private String textOrNull(JsonNode jsonNode) {
         if (jsonNode == null || jsonNode.isNull()) return null;
-        String text = jsonNode.asText().strip();
+        String text = jsonNode.asString().strip();
         return text.isBlank() ? null : text;
     }
 }

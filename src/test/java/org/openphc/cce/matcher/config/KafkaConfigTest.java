@@ -15,7 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.common.config.KafkaRetryProperties;
 import org.openphc.cce.common.kafka.KafkaTopicProperties;
-import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -24,8 +24,8 @@ import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
-import org.springframework.kafka.support.serializer.JsonDeserializer;
-import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 
 import java.util.Map;
 
@@ -73,7 +73,7 @@ class KafkaConfigTest {
         // an unwrapped deserializer would throw on the broker thread, where the error handler and
         // the DLQ never see it, and the partition would stall on the same offset forever
         assertEquals(StringDeserializer.class, props.get(ErrorHandlingDeserializer.KEY_DESERIALIZER_CLASS));
-        assertEquals(JsonDeserializer.class, props.get(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS));
+        assertEquals(JacksonJsonDeserializer.class, props.get(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS));
     }
 
     @Test
@@ -83,10 +83,10 @@ class KafkaConfigTest {
         Map<String, Object> props = config.consumerFactory(new KafkaProperties())
                 .getConfigurationProperties();
 
-        assertEquals(false, props.get(JsonDeserializer.USE_TYPE_INFO_HEADERS));
+        assertEquals(false, props.get(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS));
         assertEquals("org.openphc.cce.common.event.CloudEventMessage",
-                props.get(JsonDeserializer.VALUE_DEFAULT_TYPE));
-        assertEquals("org.openphc.cce.matcher.kafka.model", props.get(JsonDeserializer.TRUSTED_PACKAGES));
+                props.get(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE));
+        assertEquals("org.openphc.cce.matcher.kafka.model", props.get(JacksonJsonDeserializer.TRUSTED_PACKAGES));
     }
 
     @Test
@@ -173,8 +173,8 @@ class KafkaConfigTest {
 
         Map<String, Object> props = factory.getConfigurationProperties();
         assertEquals(StringSerializer.class, props.get(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG));
-        assertEquals(JsonSerializer.class, props.get(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG));
-        assertEquals(false, props.get(JsonSerializer.ADD_TYPE_INFO_HEADERS));
+        assertEquals(JacksonJsonSerializer.class, props.get(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG));
+        assertEquals(false, props.get(JacksonJsonSerializer.ADD_TYPE_INFO_HEADERS));
     }
 
     @Test

@@ -1,7 +1,7 @@
 package org.openphc.cce.matcher;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.hl7.fhir.r4.model.PlanDefinition;
 import org.openphc.cce.common.entity.ActionDefinition;
 import org.openphc.cce.common.entity.ProtocolDefinition;
@@ -163,8 +163,8 @@ public abstract class IntegrationTestBase {
      */
     protected UUID seedActionDefinition(String fhirResourcePath) throws IOException {
         JsonNode definition = objectMapper.readTree(Files.readString(Path.of(fhirResourcePath)));
-        String url = definition.get("url").asText();
-        String version = definition.get("version").asText();
+        String url = definition.get("url").asString();
+        String version = definition.get("version").asString();
 
         return actionDefinitionRepository.findByCanonicalUrlAndVersion(url, version)
                 .orElseGet(() -> actionDefinitionRepository.save(ActionDefinition.builder()
@@ -173,7 +173,7 @@ public abstract class IntegrationTestBase {
                         .name(text(definition, "name"))
                         .title(text(definition, "title"))
                         .status(ActionDefinitionStatus.ACTIVE)
-                        .actionType(ActionDefinitionKind.valueOf(definition.get("kind").asText()))
+                        .actionType(ActionDefinitionKind.valueOf(definition.get("kind").asString()))
                         .definition(definition)
                         .build()))
                 .getId();
@@ -209,6 +209,6 @@ public abstract class IntegrationTestBase {
 
     private static String text(JsonNode node, String field) {
         JsonNode value = node.get(field);
-        return (value != null && value.isTextual()) ? value.asText() : null;
+        return (value != null && value.isString()) ? value.asString() : null;
     }
 }

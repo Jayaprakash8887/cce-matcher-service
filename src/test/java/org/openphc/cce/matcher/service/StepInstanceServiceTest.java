@@ -1,10 +1,10 @@
 package org.openphc.cce.matcher.service;
 
+import tools.jackson.databind.json.JsonMapper;
 import org.openphc.cce.common.sla.SlaThresholdReader;
 import org.openphc.cce.common.deviation.DeviationRecorder;
 import org.openphc.cce.common.intelligence.IntelligenceActionEvaluator;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -84,8 +84,7 @@ class StepInstanceServiceTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper();
-        objectMapper.registerModule(new JavaTimeModule());
+        objectMapper = JsonMapper.builderWithJackson2Defaults().build();
         stepCreationService = new StepCreationService(stepInstanceRepository, slaScheduleService,
                 stateTransitionHistoryWriter);
         StepInstanceScope stepInstanceScope = new StepInstanceScope(groupInstanceRepository);

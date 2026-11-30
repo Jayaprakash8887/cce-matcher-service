@@ -1,6 +1,7 @@
 package org.openphc.cce.matcher.kafka.consumer;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -27,7 +28,7 @@ class InboundEventConsumerTest {
     @Mock private MatcherEngine matcherEngine;
     @Mock private FacilityService facilityService;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = JsonMapper.builderWithJackson2Defaults().build();
     private InboundEventConsumer consumer;
 
     @BeforeEach

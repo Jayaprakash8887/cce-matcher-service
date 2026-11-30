@@ -1,6 +1,7 @@
 package org.openphc.cce.matcher;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.openphc.cce.common.entity.ProtocolDefinition;
@@ -128,7 +129,7 @@ class StepGroupConcurrencyIntegrationTest extends IntegrationTestBase {
                 .datacontenttype("application/json")
                 .protocolinstanceid(enrollmentId.toString())
                 .actionid(actionId)
-                .data(new ObjectMapper().createObjectNode())
+                .data(JsonMapper.builderWithJackson2Defaults().build().createObjectNode())
                 .build();
     }
 
