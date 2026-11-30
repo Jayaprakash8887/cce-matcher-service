@@ -187,7 +187,8 @@ public class FacilityService {
     private record FacilityDetails(String id, String name) {}
 
     private String textOrNull(JsonNode jsonNode) {
-        if (jsonNode == null || jsonNode.isNull()) return null;
+        // Jackson 3's asString() throws on an object or array, where Jackson 2's asText() gave "".
+        if (jsonNode == null || jsonNode.isNull() || jsonNode.isContainer()) return null;
         String text = jsonNode.asString().strip();
         return text.isBlank() ? null : text;
     }
