@@ -29,6 +29,7 @@ import org.openphc.cce.common.kafka.KafkaJsonSerializer;
 import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -76,6 +77,23 @@ class KafkaConfigTest {
         // the DLQ never see it, and the partition would stall on the same offset forever
         assertEquals(StringDeserializer.class, props.get(ErrorHandlingDeserializer.KEY_DESERIALIZER_CLASS));
         assertEquals(KafkaJsonDeserializer.class, props.get(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS));
+    }
+
+    @Test
+    void consumerAndProducerKeepTheSpringKafkaSettings() {
+        // spring.kafka.* (here the broker list, the group and acks) must still reach both factories.
+        KafkaProperties kafkaProperties = new KafkaProperties();
+        kafkaProperties.setBootstrapServers(List.of("kafka-1:9092", "kafka-2:9092"));
+        kafkaProperties.getConsumer().setGroupId("cce-matcher-service");
+        kafkaProperties.getProducer().setAcks("all");
+
+        Map<String, Object> consumer = config.consumerFactory(kafkaProperties).getConfigurationProperties();
+        Map<String, Object> producer = config.producerFactory(kafkaProperties).getConfigurationProperties();
+
+        assertEquals(List.of("kafka-1:9092", "kafka-2:9092"), consumer.get(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG));
+        assertEquals("cce-matcher-service", consumer.get(ConsumerConfig.GROUP_ID_CONFIG));
+        assertEquals(List.of("kafka-1:9092", "kafka-2:9092"), producer.get(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG));
+        assertEquals("all", producer.get(ProducerConfig.ACKS_CONFIG));
     }
 
     @Test

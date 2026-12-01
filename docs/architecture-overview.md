@@ -182,7 +182,7 @@ See [Kafka Events §5.3](kafka-events.md#52-intelligencetriggerevent-outbound--c
 | Category | Technology | Version | Purpose |
 |---|---|---|---|
 | **Runtime** | Java | 21 LTS | Language runtime |
-| **Framework** | Spring Boot | 4.0.10 | Application framework |
+| **Framework** | Spring Boot | 4.2.0 | Application framework |
 | **Persistence** | Spring Data JPA / Hibernate | 7.2 | ORM and data access |
 | **Database** | PostgreSQL | 16 | JSONB, GIN indexes |
 | **Migration** | Flyway | 11.x | Schema version management |
