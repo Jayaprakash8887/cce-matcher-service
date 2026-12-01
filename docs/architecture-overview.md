@@ -186,7 +186,7 @@ See [Kafka Events §5.3](kafka-events.md#52-intelligencetriggerevent-outbound--c
 | **Persistence** | Spring Data JPA / Hibernate | 7.2 | ORM and data access |
 | **Database** | PostgreSQL | 16 | JSONB, GIN indexes |
 | **Migration** | Flyway | 11.x | Schema version management |
-| **JSONB Mapping** | Hibernate `@JdbcTypeCode(SqlTypes.JSON)` | 7.4 | Native JPA ↔ PostgreSQL JSONB, read and written with Jackson 3 (`JsonColumnConfig` in cce-common-util) |
+| **JSONB Mapping** | Hibernate `@JdbcTypeCode(SqlTypes.JSON)` | 7.4 | Native JPA ↔ PostgreSQL JSONB, read and written with Hibernate's Jackson 3 mapper (`hibernate.type.json_format_mapper: jackson3` in `application.yml`; without it the embedded Kafka broker's Jackson 2 in the tests would make Hibernate pick its Jackson 2 mapper) |
 | **Messaging** | Spring Kafka | 4.x | Event-driven messaging |
 | **FHIR** | HAPI FHIR (R4 structures) | 9.0.0 | FHIR R4 PlanDefinition parsing; FHIR spec version 4.0.1 |
 | **Expression** | Apache Johnzon JsonLogic | 2.0.2 | Tier 2 conditional evaluation (JSONLogic) |
