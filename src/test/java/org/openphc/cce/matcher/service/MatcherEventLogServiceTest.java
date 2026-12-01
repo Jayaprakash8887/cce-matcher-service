@@ -33,7 +33,7 @@ class MatcherEventLogServiceTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = JsonMapper.builderWithJackson2Defaults().build();
+        objectMapper = JsonMapper.builder().build();
         eventLogService = new MatcherEventLogService(eventLogRepository);
     }
 

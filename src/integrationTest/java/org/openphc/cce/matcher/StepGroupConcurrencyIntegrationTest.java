@@ -129,7 +129,7 @@ class StepGroupConcurrencyIntegrationTest extends IntegrationTestBase {
                 .datacontenttype("application/json")
                 .protocolinstanceid(enrollmentId.toString())
                 .actionid(actionId)
-                .data(JsonMapper.builderWithJackson2Defaults().build().createObjectNode())
+                .data(JsonMapper.builder().build().createObjectNode())
                 .build();
     }
 

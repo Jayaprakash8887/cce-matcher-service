@@ -62,7 +62,7 @@ class ActuatorMetricsTest {
                 mock(ParsedProtocolCache.class), mock(FhirExpressionEvaluator.class),
                 mock(ActionDefinitionResolver.class), mock(IntelligenceTriggerProducer.class),
                 mock(IntelligenceEventLogRepository.class), mock(DeviationRepository.class),
-                JsonMapper.builderWithJackson2Defaults().build(), mock(SlaThresholdReader.class), registry);
+                JsonMapper.builder().build(), mock(SlaThresholdReader.class), registry);
 
         MatcherEngine matcherEngine = new MatcherEngine(
                 mock(MatcherEventLogService.class), mock(ResourceTypeDetector.class),

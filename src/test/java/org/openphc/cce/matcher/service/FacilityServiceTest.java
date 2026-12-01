@@ -27,7 +27,7 @@ class FacilityServiceTest {
     private FacilityRepository facilityRepository;
 
     private FacilityService service;
-    private final ObjectMapper mapper = JsonMapper.builderWithJackson2Defaults().build();
+    private final ObjectMapper mapper = JsonMapper.builder().build();
 
     @BeforeEach
     void setUp() {

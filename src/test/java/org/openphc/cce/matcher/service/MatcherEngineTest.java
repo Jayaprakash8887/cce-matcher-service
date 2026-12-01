@@ -65,7 +65,7 @@ class MatcherEngineTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = JsonMapper.builderWithJackson2Defaults().build();
+        objectMapper = JsonMapper.builder().build();
         meterRegistry = new SimpleMeterRegistry();
         engine = new MatcherEngine(eventLogService, resourceTypeDetector, eventCodesExtractor,
                 triggerMatchingService, fhirExpressionEvaluator,

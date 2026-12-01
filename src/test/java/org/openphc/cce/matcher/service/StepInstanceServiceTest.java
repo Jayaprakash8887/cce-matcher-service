@@ -84,7 +84,7 @@ class StepInstanceServiceTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = JsonMapper.builderWithJackson2Defaults().build();
+        objectMapper = JsonMapper.builder().build();
         stepCreationService = new StepCreationService(stepInstanceRepository, slaScheduleService,
                 stateTransitionHistoryWriter);
         StepInstanceScope stepInstanceScope = new StepInstanceScope(groupInstanceRepository);

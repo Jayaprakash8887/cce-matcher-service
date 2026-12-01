@@ -24,8 +24,6 @@ import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
-import org.openphc.cce.common.kafka.KafkaJsonDeserializer;
-import org.openphc.cce.common.kafka.KafkaJsonSerializer;
 import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 
@@ -76,7 +74,7 @@ class KafkaConfigTest {
         // an unwrapped deserializer would throw on the broker thread, where the error handler and
         // the DLQ never see it, and the partition would stall on the same offset forever
         assertEquals(StringDeserializer.class, props.get(ErrorHandlingDeserializer.KEY_DESERIALIZER_CLASS));
-        assertEquals(KafkaJsonDeserializer.class, props.get(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS));
+        assertEquals(JacksonJsonDeserializer.class, props.get(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS));
     }
 
     @Test
@@ -193,7 +191,7 @@ class KafkaConfigTest {
 
         Map<String, Object> props = factory.getConfigurationProperties();
         assertEquals(StringSerializer.class, props.get(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG));
-        assertEquals(KafkaJsonSerializer.class, props.get(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG));
+        assertEquals(JacksonJsonSerializer.class, props.get(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG));
         assertEquals(false, props.get(JacksonJsonSerializer.ADD_TYPE_INFO_HEADERS));
     }
 

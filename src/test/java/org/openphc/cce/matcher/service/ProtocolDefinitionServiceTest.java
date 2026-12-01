@@ -166,7 +166,7 @@ class ProtocolDefinitionServiceTest {
             UUID badId = UUID.randomUUID();
             UUID goodId = UUID.randomUUID();
             ProtocolDefinition bad = buildProtocolDefinition(badId);
-            bad.setDefinition(JsonMapper.builderWithJackson2Defaults().build().createObjectNode().put("resourceType", "NotAPlanDefinition"));
+            bad.setDefinition(JsonMapper.builder().build().createObjectNode().put("resourceType", "NotAPlanDefinition"));
 
             stubActive(fingerprint(badId, stamp(1)), fingerprint(goodId, stamp(1)));
             when(protocolDefinitionRepository.findById(badId)).thenReturn(Optional.of(bad));
@@ -241,7 +241,7 @@ class ProtocolDefinitionServiceTest {
                     .url("http://openphc.org/PlanDefinition/anc-high-risk")
                     .version("1.0.0")
                     .status(ProtocolDefinitionStatus.ACTIVE)
-                    .definition(JsonMapper.builderWithJackson2Defaults().build().readTree(planDefinitionJson))
+                    .definition(JsonMapper.builder().build().readTree(planDefinitionJson))
                     .build();
         } catch (Exception e) {
             throw new IllegalStateException(e);

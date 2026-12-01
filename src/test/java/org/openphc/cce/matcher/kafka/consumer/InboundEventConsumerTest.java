@@ -28,7 +28,7 @@ class InboundEventConsumerTest {
     @Mock private MatcherEngine matcherEngine;
     @Mock private FacilityService facilityService;
 
-    private final ObjectMapper objectMapper = JsonMapper.builderWithJackson2Defaults().build();
+    private final ObjectMapper objectMapper = JsonMapper.builder().build();
     private InboundEventConsumer consumer;
 
     @BeforeEach
