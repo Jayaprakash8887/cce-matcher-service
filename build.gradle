@@ -87,13 +87,15 @@ dependencies {
 
     // Testing
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
-    testImplementation 'org.springframework.boot:spring-boot-starter-kafka-test'
     // Gradle 9 no longer puts the JUnit Platform launcher on the test classpath itself.
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testCompileOnly 'org.projectlombok:lombok'
     testAnnotationProcessor 'org.projectlombok:lombok'
 
     integrationTestRuntimeOnly 'com.h2database:h2'
+    // The embedded Kafka broker (@EmbeddedKafka). Only the integration tests start one, and it brings
+    // Jackson 2 (Kafka's broker uses it), so it stays off the unit tests' classpath.
+    integrationTestImplementation 'org.springframework.boot:spring-boot-starter-kafka-test'
     integrationTestImplementation 'org.awaitility:awaitility'
 }
 
