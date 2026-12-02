@@ -92,13 +92,13 @@ spring.kafka:
 ### 3.2 Deserialization
 
 ```java
-// Consumer factory uses ErrorHandlingDeserializer wrapping JsonDeserializer
+// Consumer factory uses ErrorHandlingDeserializer wrapping Spring Kafka's JacksonJsonDeserializer (Jackson 3)
 ConsumerFactory<String, CloudEventMessage>
   Key:   StringDeserializer
-  Value: ErrorHandlingDeserializer → JsonDeserializer<CloudEventMessage>
+  Value: ErrorHandlingDeserializer → JacksonJsonDeserializer<CloudEventMessage>
 
 // Trusted packages (set programmatically on the ConsumerFactory bean, not via application.yml)
-JsonDeserializer.TRUSTED_PACKAGES: "org.openphc.cce.matcher.kafka.model"
+JacksonJsonDeserializer.TRUSTED_PACKAGES: "org.openphc.cce.matcher.kafka.model"
 ```
 
 **Error handling:** If deserialization fails, `ErrorHandlingDeserializer` wraps the error gracefully instead of crashing the consumer.
@@ -150,7 +150,7 @@ All 5 topics (3 primary + 2 DLQ) are declared as `NewTopic` beans in `KafkaConfi
 spring.kafka:
   producer:
     key-serializer: StringSerializer
-    value-serializer: JsonSerializer
+    value-serializer: JacksonJsonSerializer   # Spring Kafka's own; Jackson 3's defaults (fields A-Z, ISO times)
     acks: all
     retries: 3
     properties:

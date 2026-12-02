@@ -15,7 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import org.openphc.cce.common.config.KafkaRetryProperties;
 import org.openphc.cce.common.kafka.KafkaTopicProperties;
-import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -24,9 +24,10 @@ import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
-import org.springframework.kafka.support.serializer.JsonDeserializer;
-import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -73,7 +74,24 @@ class KafkaConfigTest {
         // an unwrapped deserializer would throw on the broker thread, where the error handler and
         // the DLQ never see it, and the partition would stall on the same offset forever
         assertEquals(StringDeserializer.class, props.get(ErrorHandlingDeserializer.KEY_DESERIALIZER_CLASS));
-        assertEquals(JsonDeserializer.class, props.get(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS));
+        assertEquals(JacksonJsonDeserializer.class, props.get(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS));
+    }
+
+    @Test
+    void consumerAndProducerKeepTheSpringKafkaSettings() {
+        // spring.kafka.* (here the broker list, the group and acks) must still reach both factories.
+        KafkaProperties kafkaProperties = new KafkaProperties();
+        kafkaProperties.setBootstrapServers(List.of("kafka-1:9092", "kafka-2:9092"));
+        kafkaProperties.getConsumer().setGroupId("cce-matcher-service");
+        kafkaProperties.getProducer().setAcks("all");
+
+        Map<String, Object> consumer = config.consumerFactory(kafkaProperties).getConfigurationProperties();
+        Map<String, Object> producer = config.producerFactory(kafkaProperties).getConfigurationProperties();
+
+        assertEquals(List.of("kafka-1:9092", "kafka-2:9092"), consumer.get(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG));
+        assertEquals("cce-matcher-service", consumer.get(ConsumerConfig.GROUP_ID_CONFIG));
+        assertEquals(List.of("kafka-1:9092", "kafka-2:9092"), producer.get(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG));
+        assertEquals("all", producer.get(ProducerConfig.ACKS_CONFIG));
     }
 
     @Test
@@ -83,10 +101,10 @@ class KafkaConfigTest {
         Map<String, Object> props = config.consumerFactory(new KafkaProperties())
                 .getConfigurationProperties();
 
-        assertEquals(false, props.get(JsonDeserializer.USE_TYPE_INFO_HEADERS));
+        assertEquals(false, props.get(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS));
         assertEquals("org.openphc.cce.common.event.CloudEventMessage",
-                props.get(JsonDeserializer.VALUE_DEFAULT_TYPE));
-        assertEquals("org.openphc.cce.matcher.kafka.model", props.get(JsonDeserializer.TRUSTED_PACKAGES));
+                props.get(JacksonJsonDeserializer.VALUE_DEFAULT_TYPE));
+        assertEquals("org.openphc.cce.matcher.kafka.model", props.get(JacksonJsonDeserializer.TRUSTED_PACKAGES));
     }
 
     @Test
@@ -173,8 +191,8 @@ class KafkaConfigTest {
 
         Map<String, Object> props = factory.getConfigurationProperties();
         assertEquals(StringSerializer.class, props.get(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG));
-        assertEquals(JsonSerializer.class, props.get(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG));
-        assertEquals(false, props.get(JsonSerializer.ADD_TYPE_INFO_HEADERS));
+        assertEquals(JacksonJsonSerializer.class, props.get(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG));
+        assertEquals(false, props.get(JacksonJsonSerializer.ADD_TYPE_INFO_HEADERS));
     }
 
     @Test

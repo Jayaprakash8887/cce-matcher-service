@@ -182,17 +182,18 @@ See [Kafka Events §5.3](kafka-events.md#52-intelligencetriggerevent-outbound--c
 | Category | Technology | Version | Purpose |
 |---|---|---|---|
 | **Runtime** | Java | 21 LTS | Language runtime |
-| **Framework** | Spring Boot | 3.4.2 | Application framework |
-| **Persistence** | Spring Data JPA / Hibernate | 6.x | ORM and data access |
+| **Framework** | Spring Boot | 4.2.0 | Application framework |
+| **Persistence** | Spring Data JPA / Hibernate | 7.2 | ORM and data access |
 | **Database** | PostgreSQL | 16 | JSONB, GIN indexes |
-| **Migration** | Flyway | 10.x | Schema version management |
-| **JSONB Mapping** | Hibernate 6 `@JdbcTypeCode(SqlTypes.JSON)` | 6.x | Native JPA ↔ PostgreSQL JSONB |
-| **Messaging** | Spring Kafka | 3.x | Event-driven messaging |
-| **FHIR** | HAPI FHIR (R4 structures) | 7.6.0 | FHIR R4 PlanDefinition parsing; FHIR spec version 4.0.1 |
+| **Migration** | Flyway | 11.x | Schema version management |
+| **JSONB Mapping** | Hibernate `@JdbcTypeCode(SqlTypes.JSON)` | 7.4 | Native JPA ↔ PostgreSQL JSONB, read and written with Hibernate's Jackson 3 mapper. The app has no Jackson 2, so Hibernate picks it by itself. Only the integration tests have Jackson 2 (the embedded Kafka broker needs it), so `application-integrationtest.yml` sets `hibernate.type.json_format_mapper: jackson3` |
+| **Messaging** | Spring Kafka | 4.x | Event-driven messaging |
+| **FHIR** | HAPI FHIR (R4 structures) | 9.0.0 | FHIR R4 PlanDefinition parsing; FHIR spec version 4.0.1 |
 | **Expression** | Apache Johnzon JsonLogic | 2.0.2 | Tier 2 conditional evaluation (JSONLogic) |
-| **Expression** | HAPI FHIRPath | 7.6.0 | Tier 2 conditional evaluation (FHIRPath) |
+| **Expression** | HAPI FHIRPath | 9.0.0 | Tier 2 conditional evaluation (FHIRPath) |
+| **JSON** | Jackson | 3.x | JSON in REST, Kafka and JSONB columns (`tools.jackson`) |
 | **Metrics** | Micrometer + Prometheus | 1.x | Application metrics |
-| **Testing** | JUnit 5 + Mockito | 5.x / 5.x | Unit testing with mocked dependencies |
+| **Testing** | JUnit 6 + Mockito | 6.x / 5.x | Unit testing with mocked dependencies |
 | **Integration testing** | EmbeddedKafka + H2 (PostgreSQL mode) | — | In-process broker and database; no Docker required |
 
 ## 3. Module & Package Structure

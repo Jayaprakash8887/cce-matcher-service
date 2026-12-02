@@ -1,9 +1,10 @@
 package org.openphc.cce.matcher.observability;
 
+import tools.jackson.databind.json.JsonMapper;
 import org.openphc.cce.common.sla.SlaThresholdReader;
 import org.openphc.cce.common.intelligence.ActionDefinitionResolver;
 import org.openphc.cce.common.intelligence.IntelligenceActionEvaluator;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -61,7 +62,7 @@ class ActuatorMetricsTest {
                 mock(ParsedProtocolCache.class), mock(FhirExpressionEvaluator.class),
                 mock(ActionDefinitionResolver.class), mock(IntelligenceTriggerProducer.class),
                 mock(IntelligenceEventLogRepository.class), mock(DeviationRepository.class),
-                new ObjectMapper(), mock(SlaThresholdReader.class), registry);
+                JsonMapper.builder().build(), mock(SlaThresholdReader.class), registry);
 
         MatcherEngine matcherEngine = new MatcherEngine(
                 mock(MatcherEventLogService.class), mock(ResourceTypeDetector.class),

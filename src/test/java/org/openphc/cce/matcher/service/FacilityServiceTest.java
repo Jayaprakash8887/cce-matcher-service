@@ -1,6 +1,7 @@
 package org.openphc.cce.matcher.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,7 +27,7 @@ class FacilityServiceTest {
     private FacilityRepository facilityRepository;
 
     private FacilityService service;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = JsonMapper.builder().build();
 
     @BeforeEach
     void setUp() {
@@ -54,6 +55,27 @@ class FacilityServiceTest {
         assertEquals("1302", captor.getValue().getFacilityId());
         assertEquals("NCD Upazila", captor.getValue().getFacilityName());
         assertNull(captor.getValue().getExpectedPatientsPerDay());
+    }
+
+    @Test
+    void serviceRequest_displayThatIsAnObject_savesRecordWithoutAName() throws Exception {
+        // Malformed input: Jackson 3's asString() throws on an object; the facility must still be saved.
+        String payload = """
+                {
+                  "resourceType": "ServiceRequest",
+                  "locationReference": [{ "reference": "Location/1302", "display": { "text": "NCD Upazila" } }]
+                }
+                """;
+        CloudEventMessage event = eventWith("1302", payload);
+        when(facilityRepository.findByFacilityId("1302")).thenReturn(Optional.empty());
+        when(facilityRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.upsertFacility(event);
+
+        ArgumentCaptor<Facility> captor = ArgumentCaptor.forClass(Facility.class);
+        verify(facilityRepository).save(captor.capture());
+        assertEquals("1302", captor.getValue().getFacilityId());
+        assertNull(captor.getValue().getFacilityName());
     }
 
     @Test

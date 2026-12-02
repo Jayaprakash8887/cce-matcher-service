@@ -1,7 +1,8 @@
 package org.openphc.cce.matcher.service;
 
+import tools.jackson.databind.json.JsonMapper;
 import org.openphc.cce.common.intelligence.ActionDefinitionResolver;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,7 @@ class ActionDefinitionServiceTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper();
+        objectMapper = JsonMapper.builder().build();
         service = new ActionDefinitionResolver(actionDefinitionRepository);
     }
 

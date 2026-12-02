@@ -1,8 +1,8 @@
 package org.openphc.cce.matcher.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,8 +33,7 @@ class MatcherEventLogServiceTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper();
-        objectMapper.registerModule(new JavaTimeModule());
+        objectMapper = JsonMapper.builder().build();
         eventLogService = new MatcherEventLogService(eventLogRepository);
     }
 
@@ -88,8 +87,8 @@ class MatcherEventLogServiceTest {
         // Verify data is converted to JsonNode
         JsonNode eventData = saved.getData();
         assertNotNull(eventData);
-        assertEquals("Observation", eventData.get("resourceType").asText());
-        assertEquals("final", eventData.get("status").asText());
+        assertEquals("Observation", eventData.get("resourceType").asString());
+        assertEquals("final", eventData.get("status").asString());
     }
 
     @Test

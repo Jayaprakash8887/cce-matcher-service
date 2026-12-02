@@ -1,7 +1,7 @@
 # Deployment Guide
 
 > **CCE Matcher Service** — Production deployment reference  
-> **Version:** 1.0.0 | **Java:** 21 LTS | **Spring Boot:** 3.4.2
+> **Version:** 1.0.0 | **Java:** 21 LTS | **Spring Boot:** 4.2.0
 
 ---
 

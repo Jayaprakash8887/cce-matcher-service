@@ -5,7 +5,7 @@
 | Tool | Version | Required | Purpose |
 |---|---|---|---|
 | **Java JDK** | 21 LTS | Yes | Build and runtime |
-| **Gradle** | 8.x | Yes | Build tool (via wrapper) |
+| **Gradle** | 9.x | Yes | Build tool (via wrapper) |
 | **Docker** | 24+ | Recommended | Run PostgreSQL, Kafka locally |
 | **Docker Compose** | 2.x | Recommended | Orchestrate infrastructure |
 | **PostgreSQL** | 16+ | Yes | Primary database |
@@ -239,7 +239,7 @@ The database is created by the collector service's Docker Compose. The matcher s
 
 ### 5.2 Flyway Migrations
 
-Migrations are applied automatically on application startup via Spring Boot's Flyway autoconfiguration. There is no Flyway Gradle plugin in `build.gradle`. It has only the `flyway-core` and `flyway-database-postgresql` libraries used at runtime. So `flywayMigrate` / `flywayInfo` Gradle tasks are **not** available. To inspect or run migrations manually, use the Flyway CLI or psql directly against the `flyway_schema_history_matcher` table:
+Migrations are applied automatically on application startup via Spring Boot's Flyway autoconfiguration. There is no Flyway Gradle plugin in `build.gradle`. It has only `spring-boot-starter-flyway` and the `flyway-database-postgresql` library used at runtime. So `flywayMigrate` / `flywayInfo` Gradle tasks are **not** available. To inspect or run migrations manually, use the Flyway CLI or psql directly against the `flyway_schema_history_matcher` table:
 
 ```bash
 # Inspect applied migrations directly
@@ -310,8 +310,9 @@ Stage 2: Runtime (eclipse-temurin:21-jre-alpine)
 
 | Dependency | Purpose |
 |---|---|
-| `spring-boot-starter-test` | JUnit 5, Mockito, AssertJ |
-| `spring-kafka-test` | Kafka test utilities |
+| `spring-boot-starter-test` | JUnit 6, Mockito, AssertJ |
+| `spring-boot-starter-kafka-test` | Kafka test utilities |
+| `junit-platform-launcher` | Runs JUnit tests under Gradle 9 |
 | `awaitility` | Async assertions (integration tests only) |
 
 ### 8.2 Test Categories

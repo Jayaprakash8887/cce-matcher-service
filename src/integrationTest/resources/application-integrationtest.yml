@@ -20,6 +20,12 @@ spring:
     open-in-view: false
     properties:
       hibernate:
+        # The embedded Kafka broker needs Jackson 2 (its KRaft code uses it), so the integration tests
+        # have Jackson 2 on the classpath. Hibernate would then pick its Jackson 2 mapper for the JSON
+        # columns, which cannot read or write Jackson 3's JsonNode. This keeps the Jackson 3 one. The
+        # app and the unit tests have no Jackson 2, so Hibernate picks Jackson 3 there by itself.
+        type:
+          json_format_mapper: jackson3
         jdbc:
           time_zone: UTC
 

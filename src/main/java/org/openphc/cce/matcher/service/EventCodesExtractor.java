@@ -1,6 +1,6 @@
 package org.openphc.cce.matcher.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 import org.springframework.stereotype.Component;
 
@@ -54,8 +54,8 @@ public class EventCodesExtractor {
                 continue;
             }
             JsonNode node = field.getValue();
-            if (node.isTextual()) {
-                result.add(new CodePathTriple(path, "", node.asText()));
+            if (node.isString()) {
+                result.add(new CodePathTriple(path, "", node.asString()));
             } else if (node.isObject()) {
                 extractFromObject(path, node, false, result);
             } else if (node.isArray()) {
@@ -88,7 +88,7 @@ public class EventCodesExtractor {
 
     private void addIdentifier(String path, JsonNode identifier, List<CodePathTriple> result) {
         result.add(new CodePathTriple(path, textOrEmpty(identifier.get("system")),
-                identifier.get("value").asText()));
+                identifier.get("value").asString()));
     }
 
     private void addCodePathTriple(String path, JsonNode coding, List<CodePathTriple> result) {
@@ -98,15 +98,15 @@ public class EventCodesExtractor {
             code = coding.get("display");
         }
         if (isText(code)) {
-            result.add(new CodePathTriple(path, textOrEmpty(coding.get("system")), code.asText()));
+            result.add(new CodePathTriple(path, textOrEmpty(coding.get("system")), code.asString()));
         }
     }
 
     private static boolean isText(JsonNode node) {
-        return node != null && node.isTextual();
+        return node != null && node.isString();
     }
 
     private static String textOrEmpty(JsonNode node) {
-        return isText(node) ? node.asText() : "";
+        return isText(node) ? node.asString() : "";
     }
 }

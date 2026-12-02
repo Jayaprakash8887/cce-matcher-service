@@ -1,7 +1,7 @@
 # CCE Matcher Service
 
 ![Java](https://img.shields.io/badge/Java-21-blue)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.2-green)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2.0-green)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue)
 ![Kafka](https://img.shields.io/badge/Kafka-3.x%20KRaft-orange)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)

@@ -1,6 +1,6 @@
 package org.openphc.cce.matcher.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.openphc.cce.matcher.domain.entity.Facility;
 import org.openphc.cce.matcher.domain.repository.FacilityRepository;
 import org.openphc.cce.common.event.CloudEventMessage;
@@ -187,8 +187,9 @@ public class FacilityService {
     private record FacilityDetails(String id, String name) {}
 
     private String textOrNull(JsonNode jsonNode) {
-        if (jsonNode == null || jsonNode.isNull()) return null;
-        String text = jsonNode.asText().strip();
+        // Jackson 3's asString() throws on an object or array, where Jackson 2's asText() gave "".
+        if (jsonNode == null || jsonNode.isNull() || jsonNode.isContainer()) return null;
+        String text = jsonNode.asString().strip();
         return text.isBlank() ? null : text;
     }
 }
