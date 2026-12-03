@@ -157,6 +157,8 @@ class MatcherEngineTest {
             inOrder.verify(orderViolationDetector).detectOrderViolations(enrollment, step);
             // Then, as a predecessor: the violations of steps already completed after it that it resolves.
             inOrder.verify(orderViolationDetector).withdrawResolvedViolations(enrollment, step);
+            // And the violations of steps already completed before it that it reveals.
+            inOrder.verify(orderViolationDetector).recordRevealedViolations(enrollment, step);
             inOrder.verify(progressiveInstantiationService).instantiateDependents(enrollment, step);
             inOrder.verify(mandatoryStepBackfillService).backfillMissingMandatorySteps(enrollment, step);
             inOrder.verify(intelligenceActionEvaluator).evaluateOnCompletion(eq(step), any());
@@ -187,7 +189,7 @@ class MatcherEngineTest {
             when(protocolDefinitionService.findById(protocolDefId)).thenReturn(protocolDef);
             mockParserReturnsNoCondition(protocolDef, "bp-check");
             // The FHIR payload resolves to a clinical occurrence time distinct from the envelope/processing clock.
-            when(clinicalEventTimeExtractor.extract(eq(ResourceType.Observation), any())).thenReturn(clinicalTime);
+            when(clinicalEventTimeExtractor.extractWithPrecision(eq(ResourceType.Observation), any())).thenReturn(withTimeOfDay(clinicalTime));
             when(protocolInstanceService.enrollPatient(eq("patient-1"), eq(protocolDef), any()))
                     .thenReturn(protocolInstance);
             when(stepInstanceService.stepInstanceForEvent(eq(protocolInstance), eq("bp-check"), any(), any()))
@@ -456,7 +458,7 @@ class MatcherEngineTest {
                     new PlanDefinitionParser.StepMetadata("consent-request", "Consent Requested",
                             List.of(new PlanDefinitionParser.TriggerInfo(List.of(), null)),
                             List.of(), null, null, "must", List.of())));
-            when(clinicalEventTimeExtractor.extract(eq(ResourceType.Consent), any())).thenReturn(threeHoursAhead);
+            when(clinicalEventTimeExtractor.extractWithPrecision(eq(ResourceType.Consent), any())).thenReturn(withTimeOfDay(threeHoursAhead));
             when(protocolInstanceService.enrollPatient(eq("patient-1"), eq(protocolDef), any()))
                     .thenReturn(protocolInstance);
             when(stepInstanceService.stepInstanceForEvent(eq(protocolInstance), eq("consent-request"), any(), any()))
@@ -502,7 +504,7 @@ class MatcherEngineTest {
             when(stepInstanceService.stepInstanceForEvent(eq(protocolInstance), eq("new-action"), any(), any()))
                     .thenReturn(newStep);
             when(resourceTypeDetector.detect(event.getData())).thenReturn(ResourceType.Observation);
-            when(clinicalEventTimeExtractor.extract(eq(ResourceType.Observation), any())).thenReturn(threeHoursAhead);
+            when(clinicalEventTimeExtractor.extractWithPrecision(eq(ResourceType.Observation), any())).thenReturn(withTimeOfDay(threeHoursAhead));
 
             engine.processInboundEvent(event);
 
@@ -538,7 +540,7 @@ class MatcherEngineTest {
                     new PlanDefinitionParser.StepMetadata("first-step", "First Step",
                             List.of(new PlanDefinitionParser.TriggerInfo(List.of(), null)),
                             List.of(), null, null, "must", List.of())));
-            when(clinicalEventTimeExtractor.extract(eq(ResourceType.Encounter), any())).thenReturn(anHourAgo);
+            when(clinicalEventTimeExtractor.extractWithPrecision(eq(ResourceType.Encounter), any())).thenReturn(withTimeOfDay(anHourAgo));
             when(protocolInstanceService.enrollPatient(eq("patient-1"), eq(protocolDef), any()))
                     .thenReturn(protocolInstance);
             when(stepInstanceService.stepInstanceForEvent(eq(protocolInstance), eq("first-step"), any(), any()))
@@ -581,7 +583,7 @@ class MatcherEngineTest {
                     new PlanDefinitionParser.StepMetadata("first-step", "First Step",
                             List.of(new PlanDefinitionParser.TriggerInfo(List.of(), null)),
                             List.of(), null, null, "must", List.of())));
-            when(clinicalEventTimeExtractor.extract(eq(ResourceType.Encounter), any())).thenReturn(null);
+            when(clinicalEventTimeExtractor.extractWithPrecision(eq(ResourceType.Encounter), any())).thenReturn(null);
             when(protocolInstanceService.enrollPatient(eq("patient-1"), eq(protocolDef), any()))
                     .thenReturn(protocolInstance);
             when(stepInstanceService.stepInstanceForEvent(eq(protocolInstance), eq("first-step"), any(), any()))
@@ -593,6 +595,81 @@ class MatcherEngineTest {
             // time nor used to revise a verdict.
             verify(stepInstanceService).completeStepInstance(eq(newStep), eq(eventLog.getId()), eq(event.getSource()),
                     eq(envelopeTime), eq(false));
+            verify(eventLogService).recordOccurredAtClinical(eventLog, false);
+        }
+    }
+
+    @Nested
+    class TimeOfDay {
+
+        // A FHIR date means the whole day. It resolves to midnight, but cannot say whether a prescription
+        // came before or after vitals taken at 09:15 that day. So it is stamped on the completion as
+        // before, but recorded as a fallback: not ordered against a clinical time, and no revision.
+        // These read the payload with the real extractor.
+
+        private final ClinicalEventTimeExtractor realExtractor = new ClinicalEventTimeExtractor(new SimpleMeterRegistry());
+
+        /** An explicitly matched MedicationRequest event with this {@code authoredOn}. */
+        private void processPrescription(String authoredOn, StepInstance prescription, MatcherEventLog eventLog) {
+            UUID protocolInstanceId = prescription.getProtocolInstance().getId();
+            CloudEventMessage event = buildEvent();
+            event.setActionid("prescription");
+            event.setProtocolinstanceid(protocolInstanceId.toString());
+            event.setData(objectMapper.valueToTree(Map.of(
+                    "resourceType", "MedicationRequest", "authoredOn", authoredOn)));
+
+            when(eventLogService.isDuplicate(anyString(), anyString())).thenReturn(false);
+            when(eventLogService.recordEvent(event, ProcessingStatus.ZERO_MATCH)).thenReturn(eventLog);
+            when(protocolInstanceService.findById(protocolInstanceId)).thenReturn(prescription.getProtocolInstance());
+            when(stepInstanceService.stepInstanceForEvent(eq(prescription.getProtocolInstance()), eq("prescription"),
+                    any(), any())).thenReturn(prescription);
+            when(resourceTypeDetector.detect(event.getData())).thenReturn(ResourceType.MedicationRequest);
+            when(clinicalEventTimeExtractor.extractWithPrecision(eq(ResourceType.MedicationRequest), any()))
+                    .thenAnswer(call -> realExtractor.extractWithPrecision(call.getArgument(0), call.getArgument(1)));
+
+            engine.processInboundEvent(event);
+        }
+
+        private StepInstance prescriptionStep() {
+            ProtocolInstance protocolInstance = buildProtocolInstance(buildProtocolDefinition(UUID.randomUUID()));
+            return buildActionableStep(protocolInstance, "prescription");
+        }
+
+        @Test
+        void aDateOnly_isStampedButRecordedAsAFallback() {
+            StepInstance prescription = prescriptionStep();
+            MatcherEventLog eventLog = buildEventLog(ProcessingStatus.ZERO_MATCH);
+
+            processPrescription("2026-07-16", prescription, eventLog);
+
+            OffsetDateTime midnight = realExtractor.extract(ResourceType.MedicationRequest,
+                    objectMapper.valueToTree(Map.of("resourceType", "MedicationRequest", "authoredOn", "2026-07-16")));
+            verify(stepInstanceService).completeStepInstance(eq(prescription), eq(eventLog.getId()), any(),
+                    eq(midnight), eq(false));
+            verify(eventLogService).recordOccurredAtClinical(eventLog, false);
+        }
+
+        @Test
+        void aTimeOfDayWithAnOffset_isGenuine() {
+            StepInstance prescription = prescriptionStep();
+            MatcherEventLog eventLog = buildEventLog(ProcessingStatus.ZERO_MATCH);
+
+            processPrescription("2026-07-16T09:15:00+03:00", prescription, eventLog);
+
+            verify(stepInstanceService).completeStepInstance(eq(prescription), eq(eventLog.getId()), any(),
+                    eq(OffsetDateTime.of(2026, 7, 16, 6, 15, 0, 0, ZoneOffset.UTC)), eq(true));
+            verify(eventLogService).recordOccurredAtClinical(eventLog, true);
+        }
+
+        @Test
+        void aMonth_isNotGenuineEither() {
+            StepInstance prescription = prescriptionStep();
+            MatcherEventLog eventLog = buildEventLog(ProcessingStatus.ZERO_MATCH);
+
+            processPrescription("2026-07", prescription, eventLog);
+
+            verify(stepInstanceService).completeStepInstance(eq(prescription), eq(eventLog.getId()), any(), any(),
+                    eq(false));
             verify(eventLogService).recordOccurredAtClinical(eventLog, false);
         }
     }
@@ -613,6 +690,11 @@ class MatcherEngineTest {
     }
 
     // ── Helpers ──
+
+    /** A clinical time with a time of day, as the extractor returns for {@code 2026-07-16T09:15:00+03:00}. */
+    private static ClinicalEventTimeExtractor.ClinicalTime withTimeOfDay(OffsetDateTime time) {
+        return new ClinicalEventTimeExtractor.ClinicalTime(time, true);
+    }
 
     private CloudEventMessage buildEvent() {
         return CloudEventMessage.builder()

@@ -282,10 +282,11 @@ public class MatcherEngine {
      *   <li>its completion;</li>
      *   <li>what follows from the completion, in this order: the order-violation check (this step against
      *       its predecessors, then — judged by clinical time — the violations of steps already completed
-     *       after it that this event resolves), progressive
-     *       instantiation, then backfill. Backfill runs last on purpose: a backfilled step instance must not
-     *       count as an incomplete prerequisite of the completion that revealed it, nor be created for a
-     *       step that progressive instantiation has just created;</li>
+     *       after it that this event resolves, and of steps completed before it that it reveals),
+     *       progressive instantiation, then backfill. Backfill runs last on purpose: a backfilled step
+     *       instance must not count as an incomplete prerequisite of the completion that revealed it, nor be
+     *       created for a step that progressive instantiation has just created. If its own event later
+     *       shows it was done after that completion, it is recorded then;</li>
      *   <li>intelligence actions.</li>
      * </ol>
      */
@@ -302,6 +303,7 @@ public class MatcherEngine {
         Enrollment enrollment = enrollmentLoader.lockAndLoad(protocolInstance);
         orderViolationDetector.detectOrderViolations(enrollment, stepInstance);
         orderViolationDetector.withdrawResolvedViolations(enrollment, stepInstance);
+        orderViolationDetector.recordRevealedViolations(enrollment, stepInstance);
         progressiveInstantiationService.instantiateDependents(enrollment, stepInstance);
         mandatoryStepBackfillService.backfillMissingMandatorySteps(enrollment, stepInstance);
 
@@ -310,10 +312,11 @@ public class MatcherEngine {
 
     /**
      * The time an event's completions are stamped with, and whether it is a genuine clinical time: read
-     * from the payload and not clamped. A fallback — the envelope time, the processing clock, a future
-     * time clamped to the clock — is an upper bound on when the work happened, not the time it happened,
-     * so it is not compared with another completion's clinical time (see {@link OrderViolationDetector})
-     * nor used to revise a verdict already reached (see {@link StepInstanceService#completeStepInstance}).
+     * from the payload, with a time of day, and not clamped. A fallback — the envelope time, the
+     * processing clock, a future time clamped to the clock — is an upper bound on when the work happened,
+     * not the time it happened. A date with no time of day covers the whole day. Neither is compared with
+     * another completion's clinical time (see {@link OrderViolationDetector}) nor used to revise a verdict
+     * already reached (see {@link StepInstanceService#completeStepInstance}).
      */
     record OccurrenceTime(OffsetDateTime at, boolean clinical) {}
 
@@ -323,8 +326,8 @@ public class MatcherEngine {
      * recorded on the event's log row, which the completions it makes point at. Precedence:
      * <ol>
      *   <li>Clinical time extracted from the FHIR payload (when the datacontenttype is FHIR and a
-     *       clinical field is present) — the real-world time the act happened. Genuine unless it was in
-     *       the future and clamped;</li>
+     *       clinical field is present) — the real-world time the act happened. Genuine only as
+     *       {@link #isGenuine} allows;</li>
      *   <li>the CloudEvent envelope {@code time} — the emitter-adaptor's transmission clock, which
      *       is stable across retries/DLQ replay and closer to the event than our processing time;</li>
      *   <li>{@code now()} — defensive last resort (the envelope time is expected to always be present).</li>
@@ -333,17 +336,27 @@ public class MatcherEngine {
      */
     private OccurrenceTime resolveOccurrence(CloudEventMessage event, OffsetDateTime now, MatcherEventLog eventLog) {
         // 1. The clinical time in a FHIR payload, when it has one.
-        OffsetDateTime clinical = null;
+        ClinicalEventTimeExtractor.ClinicalTime clinical = null;
         if (isFhir(event)) {
             ResourceType resourceType = resourceTypeDetector.detect(event.getData());
-            clinical = clinicalEventTimeExtractor.extract(resourceType, event.getData());
+            clinical = clinicalEventTimeExtractor.extractWithPrecision(resourceType, event.getData());
         }
         // 2. The envelope time, and 3. now() as a last resort.
-        OffsetDateTime resolved = clinical != null ? clinical
+        OffsetDateTime resolved = clinical != null ? clinical.time()
                 : event.getTime() != null ? event.getTime() : OffsetDateTime.now(ZoneOffset.UTC);
-        boolean genuine = clinical != null && !clinical.isAfter(now);
+        boolean genuine = isGenuine(clinical, now);
         eventLogService.recordOccurredAtClinical(eventLog, genuine);
         return new OccurrenceTime(notAfter(resolved, now), genuine);
+    }
+
+    /**
+     * Whether a payload's clinical time can order this completion against another, or revise a verdict.
+     * It must have a time of day and not be in the future. A date such as {@code 2026-07-16} resolves to
+     * midnight, but means the whole day: a prescription authored that day may have followed vitals taken
+     * at 09:15. So a date, a month or a year is not genuine, and the pair keeps the arrival order.
+     */
+    private static boolean isGenuine(ClinicalEventTimeExtractor.ClinicalTime clinical, OffsetDateTime now) {
+        return clinical != null && clinical.timeOfDay() && !clinical.time().isAfter(now);
     }
 
     /**

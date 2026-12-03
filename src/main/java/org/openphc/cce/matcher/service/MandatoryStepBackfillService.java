@@ -58,7 +58,9 @@ public class MandatoryStepBackfillService {
      *
      * <p>Runs after the order-violation check deliberately: backfilled step instances must not count as
      * incomplete prerequisites for the completion that revealed them, so this does not invent an
-     * ORDER_VIOLATION at completion time.
+     * ORDER_VIOLATION at completion time. If a backfilled step's own event later shows, by clinical time,
+     * that it was done after that completion, {@link OrderViolationDetector#recordRevealedViolations}
+     * records the violation then.
      *
      * <p>Idempotent: a mandatory step that already has a step instance where it counts — in any state,
      * whether pre-existing or created earlier in this same transaction by progressive instantiation — is

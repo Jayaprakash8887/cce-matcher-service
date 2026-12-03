@@ -24,7 +24,10 @@ import org.openphc.cce.common.entity.StepInstance;
 import org.openphc.cce.common.enums.*;
 import org.openphc.cce.common.repository.StepGroupInstanceRepository;
 import org.openphc.cce.common.repository.StepInstanceRepository;
+import org.openphc.cce.common.fhir.ClinicalEventTimeExtractor;
 import org.openphc.cce.common.fhir.ParsedProtocolCache;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.hl7.fhir.r4.model.ResourceType;
 import org.openphc.cce.common.fhir.PlanDefinitionParser;
 
 import java.math.BigDecimal;
@@ -121,11 +124,12 @@ class StepInstanceServiceTest {
      * follows from the completion, in the same order.
      */
     private void completeAndFollowUp(StepInstance stepInstance, UUID matchedEventId, String completedBySource,
-                                     OffsetDateTime occurredAt) {
-        service.completeStepInstance(stepInstance, matchedEventId, completedBySource, occurredAt);
+                                     OffsetDateTime occurredAt, boolean clinicalTime) {
+        service.completeStepInstance(stepInstance, matchedEventId, completedBySource, occurredAt, clinicalTime);
         Enrollment enrollment = enrollmentLoader.lockAndLoad(stepInstance.getProtocolInstance());
         orderViolationDetector.detectOrderViolations(enrollment, stepInstance);
         orderViolationDetector.withdrawResolvedViolations(enrollment, stepInstance);
+        orderViolationDetector.recordRevealedViolations(enrollment, stepInstance);
         progressiveInstantiationService.instantiateDependents(enrollment, stepInstance);
         mandatoryStepBackfillService.backfillMissingMandatorySteps(enrollment, stepInstance);
     }
@@ -262,7 +266,7 @@ class StepInstanceServiceTest {
             lenient().when(stepInstanceRepository.findByProtocolInstanceId(any())).thenReturn(List.of(step));
 
             UUID eventId = UUID.randomUUID();
-            completeAndFollowUp(step, eventId, "test-source", null);
+            completeAndFollowUp(step, eventId, "test-source", null, false);
 
             assertEquals(StepStatus.COMPLETED, step.getStepStatus());
             // Matcher records that the work happened and when; whether that was timely is the
@@ -289,7 +293,7 @@ class StepInstanceServiceTest {
             when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
             lenient().when(stepInstanceRepository.findByProtocolInstanceId(any())).thenReturn(List.of(step));
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             verify(slaScheduleService).scheduleMetIfOnTime(eq(step), any(OffsetDateTime.class));
             assertNull(step.getSlaStatus(), "sla_status is still Step SLA's to write");
@@ -354,7 +358,7 @@ class StepInstanceServiceTest {
             when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
             lenient().when(stepInstanceRepository.findByProtocolInstanceId(any())).thenReturn(List.of(step));
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             // Recorded late, so the breach stands even though the work is now done
             assertEquals(StepStatus.COMPLETED, step.getStepStatus());
@@ -370,7 +374,7 @@ class StepInstanceServiceTest {
             when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
             lenient().when(stepInstanceRepository.findByProtocolInstanceId(any())).thenReturn(List.of(step));
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             // The pairing the old single-column model could not express: done, but missed
             assertEquals(StepStatus.COMPLETED, step.getStepStatus());
@@ -382,7 +386,7 @@ class StepInstanceServiceTest {
             StepInstance step = buildStep(StepStatus.COMPLETED, SlaStatus.MET, null, null);
 
             assertThrows(IllegalStateException.class,
-                    () -> completeAndFollowUp(step, UUID.randomUUID(), "src", null));
+                    () -> completeAndFollowUp(step, UUID.randomUUID(), "src", null, false));
         }
 
         @Test
@@ -397,7 +401,7 @@ class StepInstanceServiceTest {
             when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
             lenient().when(stepInstanceRepository.findByProtocolInstanceId(any())).thenReturn(List.of(step));
 
-            assertDoesNotThrow(() -> completeAndFollowUp(step, UUID.randomUUID(), "src", null));
+            assertDoesNotThrow(() -> completeAndFollowUp(step, UUID.randomUUID(), "src", null, false));
 
             assertEquals(StepStatus.COMPLETED, step.getStepStatus());
             assertEquals(SlaStatus.MISSED, step.getSlaStatus(), "the breach must survive the completion");
@@ -414,7 +418,7 @@ class StepInstanceServiceTest {
             when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
             lenient().when(stepInstanceRepository.findByProtocolInstanceId(any())).thenReturn(List.of(step));
 
-            assertDoesNotThrow(() -> completeAndFollowUp(step, UUID.randomUUID(), "src", null));
+            assertDoesNotThrow(() -> completeAndFollowUp(step, UUID.randomUUID(), "src", null, false));
 
             assertEquals(StepStatus.COMPLETED, step.getStepStatus());
             assertEquals(SlaStatus.MET, step.getSlaStatus());
@@ -450,7 +454,7 @@ class StepInstanceServiceTest {
                             null, 3, "must", List.of()));
             stubProtocol(actions);
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             // Verify: the completed step + the dependent step
             ArgumentCaptor<StepInstance> captor = ArgumentCaptor.forClass(StepInstance.class);
@@ -497,7 +501,7 @@ class StepInstanceServiceTest {
                             null, 3, "must", List.of()));
             stubProtocol(actions);
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             ArgumentCaptor<StepInstance> captor = ArgumentCaptor.forClass(StepInstance.class);
             verify(stepInstanceRepository, atLeast(2)).save(captor.capture());
@@ -542,7 +546,7 @@ class StepInstanceServiceTest {
                             timing, 3, "must", List.of()));
             stubProtocol(actions);
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             ArgumentCaptor<StepInstance> captor = ArgumentCaptor.forClass(StepInstance.class);
             verify(stepInstanceRepository, atLeast(4)).save(captor.capture());
@@ -604,7 +608,7 @@ class StepInstanceServiceTest {
                             null, 3, "must", List.of()));
             stubProtocol(actions);
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             ArgumentCaptor<StepInstance> captor = ArgumentCaptor.forClass(StepInstance.class);
             verify(stepInstanceRepository, atLeastOnce()).save(captor.capture());
@@ -659,7 +663,7 @@ class StepInstanceServiceTest {
 
             stubProtocol(fanInGraph());
 
-            completeAndFollowUp(intake, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(intake, UUID.randomUUID(), "test-source", null, false);
 
             ArgumentCaptor<StepInstance> captor = ArgumentCaptor.forClass(StepInstance.class);
             verify(stepInstanceRepository, atLeastOnce()).save(captor.capture());
@@ -692,7 +696,7 @@ class StepInstanceServiceTest {
                     new PlanDefinitionParser.StepMetadata("vitals-recording", "Vitals",
                             List.of(), List.of(), null, 1, "must", List.of())));
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
 
             ArgumentCaptor<StepInstance> captor = ArgumentCaptor.forClass(StepInstance.class);
             verify(stepInstanceRepository, atLeast(2)).save(captor.capture());
@@ -811,7 +815,7 @@ class StepInstanceServiceTest {
                                     amount == null ? null : BigDecimal.valueOf(amount), unit)),
                             null, 3, "must", List.of())));
 
-            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(step, UUID.randomUUID(), "test-source", null, false);
             return step.getCompletedAt();
         }
     }
@@ -863,7 +867,7 @@ class StepInstanceServiceTest {
             when(deviationRecorder.recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any()))
                     .thenReturn(deviation);
 
-            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null, false);
 
             verify(deviationRecorder).recordDeviation(
                     eq(completedStep), eq(DeviationType.ORDER_VIOLATION),
@@ -914,7 +918,7 @@ class StepInstanceServiceTest {
                             null, 1, "must", List.of()));
             stubProtocol(actions);
 
-            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null, false);
 
             verify(deviationRecorder, never()).recordDeviation(
                     any(), eq(DeviationType.ORDER_VIOLATION), any());
@@ -959,7 +963,7 @@ class StepInstanceServiceTest {
                             null, 1, "must", List.of()));
             stubProtocol(actions);
 
-            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null, false);
 
             verify(deviationRecorder, never()).recordDeviation(
                     any(), eq(DeviationType.ORDER_VIOLATION), any());
@@ -995,7 +999,7 @@ class StepInstanceServiceTest {
                             null, 1, "must", List.of()));
             stubProtocol(actions);
 
-            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null);
+            completeAndFollowUp(completedStep, UUID.randomUUID(), "test-source", null, false);
 
             verify(deviationRecorder, never()).recordDeviation(
                     any(), eq(DeviationType.ORDER_VIOLATION), any());
@@ -1060,13 +1064,13 @@ class StepInstanceServiceTest {
             Deviation violation = violationOf(review, List.of("vitals"));
             when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
                     .thenReturn(violation);
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
             verify(intelligenceActionEvaluator).evaluateOnDeviation(review, violation);
 
             // Then the vitals' event, taken a minute before the review.
             when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
                     .thenReturn(List.of(violation));
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
 
             verify(deviationRecorder).withdrawDeviation(eq(violation), anyString());
             verify(deviationRecorder, never()).reviseMetadata(any(), any());
@@ -1076,8 +1080,8 @@ class StepInstanceServiceTest {
 
         @Test
         void stepsDoneInOrder_eventsArrivingInOrder_noViolationAndNothingToWithdraw() {
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
 
             verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
             // No completed successor when vitals completed, so not even a lookup.
@@ -1091,8 +1095,8 @@ class StepInstanceServiceTest {
             Deviation violation = violationOf(review, List.of("vitals"));
             when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
                     .thenReturn(violation);
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1));
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
 
             verify(deviationRecorder).recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION),
                     argThat(metadata -> List.of("vitals").equals(metadata.get("incompletePrerequisites"))));
@@ -1103,15 +1107,20 @@ class StepInstanceServiceTest {
             Deviation violation = violationOf(review, List.of("vitals"));
             when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
                     .thenReturn(violation);
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2));
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+            when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
 
-            // Vitals was done after the review: its completion resolves nothing.
+            // Vitals was done after the review: its completion resolves nothing, and the violation
+            // already names it, so nothing is added either.
             verify(deviationRecorder, never()).withdrawDeviation(any(), any());
+            verify(deviationRecorder, times(1)).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            verify(deviationRecorder, never()).reviseMetadata(any(), any());
         }
 
         @Test
-        void bothRecordedAtTheSameInstant_inEitherOrder_isNoViolation() {
+        void bothRecordedAtTheSameInstant_reviewArrivingFirst_isNoViolation() {
             // One encounter recording both: the order check is inclusive, as the SLA is.
             Deviation violation = violationOf(review, List.of("vitals"));
             when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
@@ -1120,10 +1129,21 @@ class StepInstanceServiceTest {
                     .thenReturn(List.of(violation));
             OffsetDateTime encounter = now.minusMinutes(5);
 
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", encounter);
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", encounter);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", encounter, true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", encounter, true);
 
             verify(deviationRecorder).withdrawDeviation(eq(violation), anyString());
+        }
+
+        @Test
+        void bothRecordedAtTheSameInstant_vitalsArrivingFirst_isNoViolation() {
+            OffsetDateTime encounter = now.minusMinutes(5);
+
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", encounter, true);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", encounter, true);
+
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            verify(deviationRecorder, never()).withdrawDeviation(any(), any());
         }
 
         @Test
@@ -1137,8 +1157,8 @@ class StepInstanceServiceTest {
             lenient().when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
                     .thenReturn(List.of(violation));
 
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
 
             verify(deviationRecorder, never()).withdrawDeviation(any(), any());
             verify(deviationRecorder, never()).reviseMetadata(any(), any());
@@ -1150,8 +1170,8 @@ class StepInstanceServiceTest {
             // arrival rule vitals was done first, so no violation is invented from the comparison.
             when(clinicalTimeEvidence.bothClinical(any(), any())).thenReturn(false);
 
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1));
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
 
             verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
         }
@@ -1177,8 +1197,8 @@ class StepInstanceServiceTest {
             when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
                     .thenReturn(List.of(violation));
 
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
 
             verify(deviationRecorder, never()).withdrawDeviation(any(), any());
             verify(deviationRecorder).reviseMetadata(eq(violation), argThat(metadata ->
@@ -1194,8 +1214,8 @@ class StepInstanceServiceTest {
             when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
                     .thenReturn(List.of(violation));
 
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
 
             verify(deviationRecorder, never()).withdrawDeviation(any(), any());
             verify(deviationRecorder, never()).reviseMetadata(any(), any());
@@ -1211,10 +1231,218 @@ class StepInstanceServiceTest {
                             null, 1, "must", List.of())));
             vitals.setRequiredBehavior("could");
 
-            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
-            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
 
             verify(deviationRecorder, never()).findDeviations(anyCollection(), any());
+        }
+
+        // ── A date with no time of day ──
+
+        @Test
+        void vitalsWithATime_thenAPrescriptionWithADateOnly_arrivingInOrder_isNoViolationAndNoRevision() {
+            // Vitals at 09:15 (+03:00), then a prescription whose authoredOn is only that day. The date
+            // resolves to midnight, before the vitals, but means the whole day: it cannot order the two.
+            // So it is not a genuine clinical time, and the pair keeps the arrival order.
+            StepInstance prescription = openStep("prescription");
+            prescription.setSlaStatus(SlaStatus.OVERDUE); // already judged: its due date passed on the clock
+            when(stepInstanceRepository.findByProtocolInstanceId(protocolInstance.getId()))
+                    .thenReturn(List.of(vitals, prescription));
+            stubProtocol(List.of(
+                    new PlanDefinitionParser.StepMetadata("vitals", "Vitals", List.of(), List.of(), null, 1, "must",
+                            List.of()),
+                    new PlanDefinitionParser.StepMetadata("prescription", "Prescription", List.of(), List.of(
+                            new PlanDefinitionParser.RelatedStepInfo("vitals", "after-end", BigDecimal.ZERO, "d")),
+                            null, 1, "must", List.of())));
+            Set<UUID> genuine = new java.util.HashSet<>();
+            when(clinicalTimeEvidence.bothClinical(any(), any())).thenAnswer(call ->
+                    genuine.contains(call.<StepInstance>getArgument(0).getMatchedEventId())
+                            && genuine.contains(call.<StepInstance>getArgument(1).getMatchedEventId()));
+
+            completeAtClinicalTime(vitals, "Observation", "effectiveDateTime", "2026-07-16T09:15:00+03:00", genuine);
+            completeAtClinicalTime(prescription, "MedicationRequest", "authoredOn", "2026-07-16", genuine);
+
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            // A verdict already reached is not revised from a date.
+            verify(slaScheduleService, never()).scheduleMetIfOnTime(eq(prescription), any());
+            verify(slaScheduleService, never()).scheduleOverdueIfLateButNotMissed(eq(prescription), any());
+        }
+
+        /**
+         * Complete {@code step} from a payload whose clinical-time field holds {@code value}, read by the real
+         * extractor. Genuine, as {@code MatcherEngine} decides, only with a time of day.
+         */
+        private void completeAtClinicalTime(StepInstance step, String resourceType, String field, String value,
+                                            Set<UUID> genuine) {
+            ClinicalEventTimeExtractor.ClinicalTime clinicalTime =
+                    new ClinicalEventTimeExtractor(new SimpleMeterRegistry()).extractWithPrecision(
+                            ResourceType.fromCode(resourceType),
+                            objectMapper.valueToTree(Map.of("resourceType", resourceType, field, value)));
+            UUID eventId = UUID.randomUUID();
+            if (clinicalTime.timeOfDay()) {
+                genuine.add(eventId);
+            }
+            completeAndFollowUp(step, eventId, "test-source", clinicalTime.time(), clinicalTime.timeOfDay());
+        }
+
+        // ── A predecessor done after its successor, whose event arrives last ──
+        // When review completed, vitals did not count as outstanding, so no violation was recorded then.
+        // Vitals' late event shows it was done after the review. Whichever event arrives first, the
+        // review ends with one ORDER_VIOLATION naming vitals.
+
+        @Test
+        void vitalsBackfilled_reviewArrivingFirst_recordsTheViolationWhenVitalsArrives() {
+            // Vitals has no step instance when the review completes: backfill creates it afterwards.
+            List<StepInstance> rows = new ArrayList<>(List.of(review));
+            when(stepInstanceRepository.findByProtocolInstanceId(protocolInstance.getId()))
+                    .thenAnswer(call -> new ArrayList<>(rows));
+            when(stepInstanceRepository.save(any())).thenAnswer(call -> {
+                StepInstance saved = call.getArgument(0);
+                if (saved.getId() == null) {
+                    saved.setId(UUID.randomUUID()); // as the database assigns one
+                }
+                if (rows.stream().noneMatch(row -> row == saved)) {
+                    rows.add(saved);
+                }
+                return saved;
+            });
+            Deviation violation = stubViolationRecorded();
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            StepInstance backfilledVitals = rows.stream()
+                    .filter(row -> row.getActionId().equals("vitals")).findFirst().orElseThrow();
+
+            completeAndFollowUp(backfilledVitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+
+            assertViolationRecordedOnce(violation);
+        }
+
+        @Test
+        void vitalsBackfilled_vitalsArrivingFirst_recordsTheSameViolation() {
+            // The other arrival order: vitals' event comes first and creates its step instance.
+            when(stepInstanceRepository.findByProtocolInstanceId(protocolInstance.getId()))
+                    .thenReturn(List.of(vitals, review));
+            Deviation violation = stubViolationRecorded();
+
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+
+            assertViolationRecordedOnce(violation);
+        }
+
+        @Test
+        void vitalsMissed_reviewArrivingFirst_recordsTheViolationWhenVitalsArrives() {
+            // Vitals' SLA is already MISSED when the review completes, so it counts as settled.
+            vitals.setSlaStatus(SlaStatus.MISSED);
+            Deviation violation = stubViolationRecorded();
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+
+            assertViolationRecordedOnce(violation);
+        }
+
+        @Test
+        void vitalsMissed_vitalsArrivingFirst_recordsTheSameViolation() {
+            vitals.setSlaStatus(SlaStatus.MISSED);
+            Deviation violation = stubViolationRecorded();
+
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+
+            assertViolationRecordedOnce(violation);
+        }
+
+        @Test
+        void vitalsMissed_doneBeforeTheReview_isNoViolation() {
+            vitals.setSlaStatus(SlaStatus.MISSED);
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+        }
+
+        @Test
+        void vitalsMissed_withoutClinicalTimes_keepsTheArrivalOrder() {
+            // Either time a fallback: vitals' late event cannot show it was done after the review.
+            vitals.setSlaStatus(SlaStatus.MISSED);
+            when(clinicalTimeEvidence.bothClinical(any(), any())).thenReturn(false);
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            verify(deviationRecorder, never()).findDeviations(anyCollection(), any());
+        }
+
+        @Test
+        void aRevealedViolation_runAgain_isNotRecordedTwice() {
+            // A replay runs the checks again: the violation already names vitals, so nothing changes.
+            vitals.setSlaStatus(SlaStatus.MISSED);
+            Deviation violation = stubViolationRecorded();
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+            when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+
+            orderViolationDetector.recordRevealedViolations(enrollmentLoader.lockAndLoad(protocolInstance), vitals);
+
+            assertViolationRecordedOnce(violation);
+            verify(deviationRecorder, never()).reviseMetadata(any(), any());
+        }
+
+        @Test
+        void aViolationNamingAnotherPrerequisite_gainsTheLateOne() {
+            // review was done while triage was outstanding, and before vitals, which was MISSED then.
+            StepInstance triage = openStep("triage");
+            vitals.setSlaStatus(SlaStatus.MISSED);
+            when(stepInstanceRepository.findByProtocolInstanceId(protocolInstance.getId()))
+                    .thenReturn(List.of(vitals, triage, review));
+            stubProtocol(List.of(
+                    new PlanDefinitionParser.StepMetadata("vitals", "Vitals", List.of(), List.of(), null, 1, "must",
+                            List.of()),
+                    new PlanDefinitionParser.StepMetadata("triage", "Triage", List.of(), List.of(), null, 1, "must",
+                            List.of()),
+                    new PlanDefinitionParser.StepMetadata("review", "Review", List.of(), List.of(
+                            new PlanDefinitionParser.RelatedStepInfo("vitals", "after-end", BigDecimal.ZERO, "d"),
+                            new PlanDefinitionParser.RelatedStepInfo("triage", "after-end", BigDecimal.ZERO, "d")),
+                            null, 1, "must", List.of())));
+            Deviation violation = violationOf(review, List.of("triage"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2), true);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1), true);
+
+            verify(deviationRecorder, times(1)).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            verify(deviationRecorder).reviseMetadata(eq(violation), argThat(metadata ->
+                    List.of("triage", "vitals").equals(metadata.get("incompletePrerequisites"))
+                            && metadata.containsKey("completedActionId")));
+            // The violation was raised once, when it was recorded.
+            verify(intelligenceActionEvaluator, times(1)).evaluateOnDeviation(any(), any());
+        }
+
+        /** The review's ORDER_VIOLATION naming vitals, returned when it is recorded. */
+        private Deviation stubViolationRecorded() {
+            Deviation violation = violationOf(review, List.of("vitals"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            return violation;
+        }
+
+        /** The review has exactly one ORDER_VIOLATION, naming vitals, raised once. */
+        private void assertViolationRecordedOnce(Deviation violation) {
+            verify(deviationRecorder, times(1)).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            verify(deviationRecorder).recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION),
+                    argThat(metadata -> List.of("vitals").equals(metadata.get("incompletePrerequisites"))
+                            && "review".equals(metadata.get("completedActionId"))));
+            verify(intelligenceActionEvaluator, times(1)).evaluateOnDeviation(review, violation);
+            verify(deviationRecorder, never()).withdrawDeviation(any(), any());
         }
     }
 
@@ -1285,7 +1513,7 @@ class StepInstanceServiceTest {
                     .thenReturn(List.of(treatment));
             stubGraph(emrJourney());
 
-            completeAndFollowUp(treatment, UUID.randomUUID(), "ebuzima", occurredAt);
+            completeAndFollowUp(treatment, UUID.randomUUID(), "ebuzima", occurredAt, true);
 
             Map<String, StepInstance> backfilled = capturedStepsExcept("treatment");
 
@@ -1320,7 +1548,7 @@ class StepInstanceServiceTest {
                     .thenReturn(List.of(missedDiagnosis, treatment));
             stubGraph(emrJourney());
 
-            completeAndFollowUp(treatment, UUID.randomUUID(), "ebuzima", occurredAt);
+            completeAndFollowUp(treatment, UUID.randomUUID(), "ebuzima", occurredAt, true);
 
             // A mandatory action with any row — here a terminal MISSED one — is left alone.
             assertEquals(Set.of("vitals-recording", "consultation"),
@@ -1343,7 +1571,7 @@ class StepInstanceServiceTest {
                     .thenReturn(List.of(visit, vitals));
             stubGraph(emrJourney());
 
-            completeAndFollowUp(vitals, UUID.randomUUID(), "ebuzima", occurredAt);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "ebuzima", occurredAt, true);
 
             // `consultation` is created by progressive instantiation (vitals-recording's dependent),
             // and nothing else — no mandatory action is missing at this point in the journey.
@@ -1367,7 +1595,7 @@ class StepInstanceServiceTest {
                     .thenReturn(List.of(vitals, consultation, chiefComplaints));
             stubGraph(emrJourney());
 
-            completeAndFollowUp(chiefComplaints, UUID.randomUUID(), "ebuzima", occurredAt);
+            completeAndFollowUp(chiefComplaints, UUID.randomUUID(), "ebuzima", occurredAt, true);
 
             // `diagnosis` is mandatory and shares the completed step's nesting group, but the
             // forward chain has not reached it — backfilling it here would stamp it with this
@@ -1398,7 +1626,7 @@ class StepInstanceServiceTest {
                     .thenReturn(List.of(vitals, consultation, chiefComplaints, treatment));
             stubGraph(emrJourney());
 
-            completeAndFollowUp(treatment, UUID.randomUUID(), "ebuzima", occurredAt);
+            completeAndFollowUp(treatment, UUID.randomUUID(), "ebuzima", occurredAt, true);
 
             // `diagnosis` is now a predecessor of observed progress, so it is genuinely late and
             // gets materialized.
@@ -1420,7 +1648,7 @@ class StepInstanceServiceTest {
                     action("vitals-recording", null, "must", null),
                     action("consultation", "vitals-recording", "must", null)));
 
-            completeAndFollowUp(consultation, UUID.randomUUID(), "ebuzima", occurredAt);
+            completeAndFollowUp(consultation, UUID.randomUUID(), "ebuzima", occurredAt, true);
 
             StepInstance backfilled = capturedStepsExcept("consultation").get("vitals-recording");
             assertNotNull(backfilled);

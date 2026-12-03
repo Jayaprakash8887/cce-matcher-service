@@ -172,22 +172,14 @@ public class StepInstanceService {
      * the Step SLA Service from the clinical time this records, not from when the event arrived: work
      * done by the due date becomes {@code MET}, work done by the missed date {@code OVERDUE}, and work
      * done after it stays {@code MISSED}.
-     */
-    void completeStepInstance(StepInstance stepInstance, UUID matchedEventId, String completedBySource,
-                              OffsetDateTime occurredAt) {
-        completeStepInstance(stepInstance, matchedEventId, completedBySource, occurredAt, occurredAt != null);
-    }
-
-    /**
-     * {@link #completeStepInstance(StepInstance, UUID, String, OffsetDateTime)}, saying whether
-     * {@code occurredAt} is a genuine clinical time or a fallback (see {@link MatcherEngine.OccurrenceTime}).
      *
-     * <p>A fallback time does not revise a verdict already reached. It is an upper bound on when the
-     * work happened, not that time, so a step a deadline has already judged keeps its verdict — the
-     * arrival-order behaviour — and neither completion row is written for it. A step not yet judged is
-     * scheduled as before: its first verdict is reached from the time it has. For the processing clock
-     * the question does not even arise — a deadline that has passed is before it — but the envelope time
-     * of an event held back for days can precede one.
+     * <p>{@code clinicalTime} says whether {@code occurredAt} is a genuine clinical time or a fallback
+     * (see {@link MatcherEngine.OccurrenceTime}). A fallback time does not revise a verdict already
+     * reached. It is an upper bound on when the work happened, not that time, so a step a deadline has
+     * already judged keeps its verdict — the arrival-order behaviour — and neither completion row is
+     * written for it. A step not yet judged is scheduled as before: its first verdict is reached from the
+     * time it has. For the processing clock the question does not even arise — a deadline that has passed
+     * is before it — but the envelope time of an event held back for days can precede one.
      */
     void completeStepInstance(StepInstance stepInstance, UUID matchedEventId, String completedBySource,
                               OffsetDateTime occurredAt, boolean clinicalTime) {

@@ -374,6 +374,11 @@ A `Period`'s `end` bound is always the last-resort candidate in each row above. 
 
 Values are parsed leniently (partial precision `2026` / `2026-03` / full timestamps with offset). The extractor is **best-effort**. It returns nothing for an unmapped resource type, a missing field, or an unparseable value. The caller then falls back.
 
+**Partial values are not used to judge order.** A date such as `2026-07-16` is still stamped as `completed_at` (midnight). But FHIR means the whole day, so it cannot say which of two events that day came first. For example: vitals at `09:15+03:00`, then a prescription with `authoredOn: 2026-07-16`. The prescription is not judged to come before the vitals. Only a value with a time of day and an offset counts as a genuine clinical time (`matcher_event_log.occurred_at_clinical`). A year, a month, a date, or a time with no offset does not. For such a value:
+
+- the order check keeps the arrival order for that pair;
+- a verdict already reached is not revised.
+
 **Resolution order** for the completion time (`MatcherEngine.resolveOccurredAt`):
 
 1. **Clinical time from the FHIR payload** (above) — only for FHIR payloads (`application/fhir+json`).
