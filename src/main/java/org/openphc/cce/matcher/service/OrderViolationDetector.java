@@ -29,28 +29,29 @@ import java.util.function.Predicate;
  * of its mandatory predecessors is recorded as an {@code ORDER_VIOLATION} deviation.
  *
  * <h2>Judged by clinical time</h2>
- * Order is the order the work was done in, not the order its events arrived in (decided 2026-12-01).
- * Events arrive late or in batches — an offline facility, a replay, a back-fill — so three checks
- * follow each completion:
+ * A new violation is judged by the order the work was done in, not the order its events arrived in
+ * (decided 2026-12-01). Events arrive late or in batches — an offline facility, a replay, a back-fill —
+ * so two checks follow each completion:
  * <ul>
  *   <li>{@link #detectOrderViolations}: the completed step against its predecessors. A predecessor
  *       counts as not done if it is outstanding, or was completed at a clinical time after this step's
  *       (see {@link StepInstanceScope#hasStepInstanceNotDoneBy}).</li>
- *   <li>{@link #withdrawResolvedViolations}: the completed step as a predecessor, against steps already
- *       completed after it. Their violation, recorded because this event had not yet arrived, is
- *       withdrawn once it shows the predecessor was done first.</li>
  *   <li>{@link #recordRevealedViolations}: the completed step as a predecessor, against steps already
  *       completed before it. When they completed, this step may not have counted as outstanding: it had
  *       no step instance yet, or its SLA was already {@code MISSED}. Its event now shows it was done
  *       after them, so their violation is recorded.</li>
  * </ul>
- * Arrival order then makes no difference: whichever event arrives last, the deviations left are the
- * ones the clinical times call for.
  *
- * <p>Only genuine clinical times are compared. Where either completion's time is a fallback — the
- * envelope time or the processing clock, when the payload carried no clinical time (see
- * {@link ClinicalTimeEvidence}) — that pair keeps the arrival-order behaviour: a predecessor completed
- * first counts as done, and a violation recorded while it was outstanding stands.
+ * <h2>Nothing is withdrawn</h2>
+ * A violation once recorded stays, by decision. Say a review's event arrives before the vitals' event,
+ * though the vitals were taken first. The review is recorded while vitals is outstanding, so it gets an
+ * {@code ORDER_VIOLATION}. When the vitals' event arrives and shows it was done first, that violation is
+ * not withdrawn. Late-arriving evidence is a known issue, recorded in cce-step-sla-service.
+ *
+ * <p>Only genuine clinical times are compared: a time of day with an offset, from the payload (see
+ * {@link ClinicalTimeEvidence}). Where either completion's time is a fallback — a date only, the
+ * envelope time or the processing clock — that pair keeps the arrival-order behaviour: a predecessor
+ * completed first counts as done.
  */
 @Service
 @Transactional
@@ -103,72 +104,6 @@ public class OrderViolationDetector {
     }
 
     /**
-     * Withdraw the order violations {@code completedStepInstance} resolves: steps that name it as a
-     * mandatory predecessor, were completed at or after its clinical time, and recorded an
-     * {@code ORDER_VIOLATION} only because this event had not arrived yet.
-     *
-     * <p>Only where both completions carry a genuine clinical time; otherwise the arrival-order
-     * behaviour holds and the violation stands.
-     *
-     * <p>Each such violation is judged again for this predecessor alone, by the same rule
-     * {@link #detectOrderViolations} applies — {@link StepInstanceScope#hasStepInstanceNotDoneBy} at the
-     * successor's clinical time, where the successor completed. When it no longer holds, the predecessor
-     * leaves the deviation's {@code incompletePrerequisites}; a deviation left with none is withdrawn
-     * (deleted — see {@link DeviationRecorder#withdrawDeviation}), one that still names others keeps
-     * them. Other prerequisites are not re-judged here: their own completion does that.
-     *
-     * <p>Nothing is raised for a withdrawal, and an intelligence action the violation already raised is
-     * not recalled.
-     *
-     * <p>Cheap on the usual path: events in order leave no completed successor to look at, so no query
-     * is made.
-     */
-    public void withdrawResolvedViolations(Enrollment enrollment, StepInstance completedStepInstance) {
-        String predecessorId = completedStepInstance.getActionId();
-        OffsetDateTime doneAt = completedStepInstance.getCompletedAt();
-        if (doneAt == null || !isMandatory(enrollment, predecessorId)) {
-            return; // only a mandatory predecessor is ever named in a violation
-        }
-
-        // Completed steps that name it as a predecessor, done at or after it, in whose scope it counts.
-        Map<UUID, StepInstance> candidates = completedSuccessors(enrollment, completedStepInstance,
-                successor -> !doneAt.isAfter(successor.getCompletedAt()));
-        if (candidates.isEmpty()) {
-            return;
-        }
-
-        for (Deviation deviation : deviationRecorder.findDeviations(candidates.values(),
-                DeviationType.ORDER_VIOLATION)) {
-            StepInstance successor = candidates.get(deviation.getStepInstance().getId());
-            List<String> incompletePrerequisites = incompletePrerequisites(deviation);
-            if (successor == null || !incompletePrerequisites.contains(predecessorId)
-                    // Ordered by arrival unless both times are clinical: the successor was done while
-                    // this predecessor was outstanding, and that stands.
-                    || !clinicalTimeEvidence.bothClinical(successor, completedStepInstance)
-                    || stepInstanceScope.hasStepInstanceNotDoneBy(enrollment, predecessorId, successor,
-                            comparableWith(successor))) {
-                continue;
-            }
-
-            List<String> remaining = new ArrayList<>(incompletePrerequisites);
-            remaining.remove(predecessorId);
-            if (remaining.isEmpty()) {
-                deviationRecorder.withdrawDeviation(deviation,
-                        "prerequisite %s was recorded at %s, by the time %s was recorded at %s".formatted(
-                                predecessorId, doneAt, successor.getActionId(), successor.getCompletedAt()));
-            } else {
-                Map<String, Object> metadata = metadataOf(deviation);
-                metadata.put("incompletePrerequisites", remaining);
-                deviationRecorder.reviseMetadata(deviation, metadata);
-                log.info("Order violation {} of step {} (actionId={}) no longer names {}, recorded at {}; "
-                                + "still outstanding: {}",
-                        deviation.getId(), successor.getId(), successor.getActionId(), predecessorId, doneAt,
-                        remaining);
-            }
-        }
-    }
-
-    /**
      * Record the order violations {@code completedStepInstance} reveals: steps that name it as a mandatory
      * predecessor and were completed before its clinical time, with no violation naming it.
      *
@@ -183,8 +118,8 @@ public class OrderViolationDetector {
      * {@link #detectOrderViolations} would have recorded the violation. So it is recorded now, and arrival
      * order makes no difference.
      *
-     * <p>Only where both completions carry a genuine clinical time, as for withdrawal. Done at the same
-     * instant counts as in order.
+     * <p>Only where both completions carry a genuine clinical time. Done at the same instant counts as in
+     * order.
      *
      * <p>For each such step:
      * <ul>
@@ -254,7 +189,7 @@ public class OrderViolationDetector {
         incompletePrerequisites.add(predecessorId);
         Map<String, Object> metadata = metadataOf(violation);
         metadata.put("incompletePrerequisites", incompletePrerequisites);
-        deviationRecorder.reviseMetadata(violation, metadata);
+        deviationRecorder.updateMetadata(violation, metadata);
         log.warn("Order violation {} of step {} (actionId={}) now also names {}, recorded after it; "
                         + "prerequisites: {}",
                 violation.getId(), successor.getId(), successor.getActionId(), predecessorId,

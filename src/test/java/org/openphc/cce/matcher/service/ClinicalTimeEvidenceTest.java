@@ -41,7 +41,7 @@ class ClinicalTimeEvidenceTest {
 
     @Test
     void oneFallback_orARowFromBeforeTheFlag_isNotComparable() {
-        // A NULL occurred_at_clinical (rows written before V10) is not returned, so reads as a fallback.
+        // A NULL occurred_at_clinical (rows written before V9) is not returned, so reads as a fallback.
         when(eventLogRepository.findClinicallyTimedIds(any())).thenReturn(Set.of(oneEvent));
 
         assertFalse(evidence.bothClinical(step(oneEvent), step(otherEvent)));

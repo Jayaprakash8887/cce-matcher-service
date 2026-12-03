@@ -168,21 +168,11 @@ public class StepInstanceService {
      * and backfill.
      *
      * <p>Completability depends only on {@link StepStatus} — a step whose SLA is already
-     * {@link SlaStatus#MISSED} can still be completed by a late event. Its SLA is then judged again by
-     * the Step SLA Service from the clinical time this records, not from when the event arrived: work
-     * done by the due date becomes {@code MET}, work done by the missed date {@code OVERDUE}, and work
-     * done after it stays {@code MISSED}.
-     *
-     * <p>{@code clinicalTime} says whether {@code occurredAt} is a genuine clinical time or a fallback
-     * (see {@link MatcherEngine.OccurrenceTime}). A fallback time does not revise a verdict already
-     * reached. It is an upper bound on when the work happened, not that time, so a step a deadline has
-     * already judged keeps its verdict — the arrival-order behaviour — and neither completion row is
-     * written for it. A step not yet judged is scheduled as before: its first verdict is reached from the
-     * time it has. For the processing clock the question does not even arise — a deadline that has passed
-     * is before it — but the envelope time of an event held back for days can precede one.
+     * {@link SlaStatus#MISSED} can still be completed by a late event. The step instance then records
+     * both facts: the event arrived, and the SLA was missed.
      */
     void completeStepInstance(StepInstance stepInstance, UUID matchedEventId, String completedBySource,
-                              OffsetDateTime occurredAt, boolean clinicalTime) {
+                              OffsetDateTime occurredAt) {
         if (stepInstance.getStepStatus() != StepStatus.NOT_STARTED) {
             // A step instance completes once. Refusing a second completion keeps what follows it, an order
             // violation among them, to a single run.
@@ -212,16 +202,7 @@ public class StepInstanceService {
         // Work recorded by the deadline is a verdict waiting to be written, so schedule it now.
         // The Step SLA Service takes the row on its next cycle; without it, a step completed weeks
         // early would sit unjudged until its due date arrived.
-        boolean mayRevise = clinicalTime && completedAt.equals(occurredAt);
-        if (mayRevise || stepInstance.getSlaStatus() == null) {
-            slaScheduleService.scheduleMetIfOnTime(stepInstance, completedAt);
-        }
-        // Work recorded late but before the step was written off: the verdict is OVERDUE, never MISSED,
-        // even if the missed date passed on the wall clock before this event arrived. Only a revision
-        // needs this row, so only a genuine clinical time writes it.
-        if (mayRevise) {
-            slaScheduleService.scheduleOverdueIfLateButNotMissed(stepInstance, completedAt);
-        }
+        slaScheduleService.scheduleMetIfOnTime(stepInstance, completedAt);
 
         // Capture the COMPLETED transition in append-only history.
         stateTransitionHistoryWriter.recordStepInstanceTransition(stepInstance, now);

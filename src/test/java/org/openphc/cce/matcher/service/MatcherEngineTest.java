@@ -89,7 +89,7 @@ class MatcherEngineTest {
 
             verify(eventLogService, never()).recordEvent(any(), any());
             verify(triggerMatchingService, never()).findStructuralMatches(any(), any());
-            verify(stepInstanceService, never()).completeStepInstance(any(), any(), any(), any(), anyBoolean());
+            verify(stepInstanceService, never()).completeStepInstance(any(), any(), any(), any());
 
             assertEquals(1.0, meterRegistry.counter("cce.events.duplicate").count());
         }
@@ -152,12 +152,10 @@ class MatcherEngineTest {
             var inOrder = inOrder(stepInstanceService, enrollmentLoader, orderViolationDetector,
                     progressiveInstantiationService, mandatoryStepBackfillService, intelligenceActionEvaluator);
             inOrder.verify(stepInstanceService).completeStepInstance(
-                    eq(step), eq(eventLog.getId()), eq(event.getSource()), any(), anyBoolean());
+                    eq(step), eq(eventLog.getId()), eq(event.getSource()), any());
             inOrder.verify(enrollmentLoader).lockAndLoad(protocolInstance);
             inOrder.verify(orderViolationDetector).detectOrderViolations(enrollment, step);
-            // Then, as a predecessor: the violations of steps already completed after it that it resolves.
-            inOrder.verify(orderViolationDetector).withdrawResolvedViolations(enrollment, step);
-            // And the violations of steps already completed before it that it reveals.
+            // Then, as a predecessor: the violations of steps already completed before it that it reveals.
             inOrder.verify(orderViolationDetector).recordRevealedViolations(enrollment, step);
             inOrder.verify(progressiveInstantiationService).instantiateDependents(enrollment, step);
             inOrder.verify(mandatoryStepBackfillService).backfillMissingMandatorySteps(enrollment, step);
@@ -249,8 +247,8 @@ class MatcherEngineTest {
 
             engine.processInboundEvent(event);
 
-            verify(stepInstanceService).completeStepInstance(eq(step1), eq(eventLog.getId()), eq(event.getSource()), any(), anyBoolean());
-            verify(stepInstanceService).completeStepInstance(eq(step2), eq(eventLog.getId()), eq(event.getSource()), any(), anyBoolean());
+            verify(stepInstanceService).completeStepInstance(eq(step1), eq(eventLog.getId()), eq(event.getSource()), any());
+            verify(stepInstanceService).completeStepInstance(eq(step2), eq(eventLog.getId()), eq(event.getSource()), any());
             verify(intelligenceActionEvaluator).evaluateOnCompletion(eq(step1), any());
             verify(intelligenceActionEvaluator).evaluateOnCompletion(eq(step2), any());
             verify(eventLogService).updateStatus(eventLog, ProcessingStatus.MATCHED);
@@ -287,7 +285,7 @@ class MatcherEngineTest {
 
             engine.processInboundEvent(event);
 
-            verify(stepInstanceService).completeStepInstance(eq(step), eq(eventLog.getId()), eq(event.getSource()), any(), anyBoolean());
+            verify(stepInstanceService).completeStepInstance(eq(step), eq(eventLog.getId()), eq(event.getSource()), any());
             verify(intelligenceActionEvaluator).evaluateOnCompletion(eq(step), any());
             verify(eventLogService).updateStatus(eventLog, ProcessingStatus.MATCHED);
         }
@@ -318,7 +316,7 @@ class MatcherEngineTest {
 
             engine.processInboundEvent(event);
 
-            verify(stepInstanceService).completeStepInstance(eq(step), eq(eventLog.getId()), eq(event.getSource()), any(), anyBoolean());
+            verify(stepInstanceService).completeStepInstance(eq(step), eq(eventLog.getId()), eq(event.getSource()), any());
             // An explicit match runs what follows from the completion too.
             verify(orderViolationDetector).detectOrderViolations(any(), eq(step));
             verify(progressiveInstantiationService).instantiateDependents(any(), eq(step));
@@ -360,7 +358,7 @@ class MatcherEngineTest {
 
             // enrollPatient is called but returns existing instance (idempotent)
             verify(protocolInstanceService).enrollPatient(eq("patient-1"), eq(protocolDef), any());
-            verify(stepInstanceService).completeStepInstance(eq(step), eq(eventLog.getId()), eq(event.getSource()), any(), anyBoolean());
+            verify(stepInstanceService).completeStepInstance(eq(step), eq(eventLog.getId()), eq(event.getSource()), any());
             verify(intelligenceActionEvaluator).evaluateOnCompletion(eq(step), any());
         }
     }
@@ -393,7 +391,7 @@ class MatcherEngineTest {
 
             engine.processInboundEvent(event);
 
-            verify(stepInstanceService, never()).completeStepInstance(any(), any(), any(), any(), anyBoolean());
+            verify(stepInstanceService, never()).completeStepInstance(any(), any(), any(), any());
             verify(eventLogService, never()).updateStatus(any(), eq(ProcessingStatus.MATCHED));
             assertEquals(1.0, meterRegistry.counter("cce.events.matched", "status", "zero_match").count());
         }
@@ -472,7 +470,7 @@ class MatcherEngineTest {
                     dueDate.capture(), any());
             ArgumentCaptor<OffsetDateTime> completedAt = ArgumentCaptor.forClass(OffsetDateTime.class);
             verify(stepInstanceService).completeStepInstance(eq(newStep), eq(eventLog.getId()), eq(event.getSource()),
-                    completedAt.capture(), eq(false));
+                    completedAt.capture());
             // Clamped to the clock, it is no longer the clinical time: recorded as a fallback.
             verify(eventLogService).recordOccurredAtClinical(eventLog, false);
             ArgumentCaptor<OffsetDateTime> enrolledAt = ArgumentCaptor.forClass(OffsetDateTime.class);
@@ -513,7 +511,7 @@ class MatcherEngineTest {
                     dueDate.capture(), any());
             ArgumentCaptor<OffsetDateTime> completedAt = ArgumentCaptor.forClass(OffsetDateTime.class);
             verify(stepInstanceService).completeStepInstance(eq(newStep), eq(eventLog.getId()), eq(event.getSource()),
-                    completedAt.capture(), eq(false));
+                    completedAt.capture());
 
             assertEquals(dueDate.getValue(), completedAt.getValue());
         }
@@ -553,7 +551,7 @@ class MatcherEngineTest {
                     dueDate.capture(), any());
             ArgumentCaptor<OffsetDateTime> completedAt = ArgumentCaptor.forClass(OffsetDateTime.class);
             verify(stepInstanceService).completeStepInstance(eq(newStep), eq(eventLog.getId()), eq(event.getSource()),
-                    completedAt.capture(), eq(true));
+                    completedAt.capture());
             verify(eventLogService).recordOccurredAtClinical(eventLog, true);
 
             assertEquals(anHourAgo, completedAt.getValue(), "a past occurrence time is the completion time as it is");
@@ -591,10 +589,9 @@ class MatcherEngineTest {
 
             engine.processInboundEvent(event);
 
-            // When the event was sent, not when the work was done: neither ordered against a clinical
-            // time nor used to revise a verdict.
+            // When the event was sent, not when the work was done: not ordered against a clinical time.
             verify(stepInstanceService).completeStepInstance(eq(newStep), eq(eventLog.getId()), eq(event.getSource()),
-                    eq(envelopeTime), eq(false));
+                    eq(envelopeTime));
             verify(eventLogService).recordOccurredAtClinical(eventLog, false);
         }
     }
@@ -604,7 +601,7 @@ class MatcherEngineTest {
 
         // A FHIR date means the whole day. It resolves to midnight, but cannot say whether a prescription
         // came before or after vitals taken at 09:15 that day. So it is stamped on the completion as
-        // before, but recorded as a fallback: not ordered against a clinical time, and no revision.
+        // before, but recorded as a fallback: not ordered against a clinical time.
         // These read the payload with the real extractor.
 
         private final ClinicalEventTimeExtractor realExtractor = new ClinicalEventTimeExtractor(new SimpleMeterRegistry());
@@ -645,7 +642,7 @@ class MatcherEngineTest {
             OffsetDateTime midnight = realExtractor.extract(ResourceType.MedicationRequest,
                     objectMapper.valueToTree(Map.of("resourceType", "MedicationRequest", "authoredOn", "2026-07-16")));
             verify(stepInstanceService).completeStepInstance(eq(prescription), eq(eventLog.getId()), any(),
-                    eq(midnight), eq(false));
+                    eq(midnight));
             verify(eventLogService).recordOccurredAtClinical(eventLog, false);
         }
 
@@ -657,7 +654,7 @@ class MatcherEngineTest {
             processPrescription("2026-07-16T09:15:00+03:00", prescription, eventLog);
 
             verify(stepInstanceService).completeStepInstance(eq(prescription), eq(eventLog.getId()), any(),
-                    eq(OffsetDateTime.of(2026, 7, 16, 6, 15, 0, 0, ZoneOffset.UTC)), eq(true));
+                    eq(OffsetDateTime.of(2026, 7, 16, 6, 15, 0, 0, ZoneOffset.UTC)));
             verify(eventLogService).recordOccurredAtClinical(eventLog, true);
         }
 
@@ -668,8 +665,7 @@ class MatcherEngineTest {
 
             processPrescription("2026-07", prescription, eventLog);
 
-            verify(stepInstanceService).completeStepInstance(eq(prescription), eq(eventLog.getId()), any(), any(),
-                    eq(false));
+            verify(stepInstanceService).completeStepInstance(eq(prescription), eq(eventLog.getId()), any(), any());
             verify(eventLogService).recordOccurredAtClinical(eventLog, false);
         }
     }

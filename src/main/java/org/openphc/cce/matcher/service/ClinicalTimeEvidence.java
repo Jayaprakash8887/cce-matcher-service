@@ -20,7 +20,7 @@ import java.util.UUID;
  * the order check keeps the arrival-order behaviour for that pair.
  *
  * <p>Which it was is recorded on the completing event's {@code matcher_event_log} row
- * ({@code occurred_at_clinical}, V10). A row written before that, or a step completed by no logged
+ * ({@code occurred_at_clinical}, V9). A row written before that, or a step completed by no logged
  * event, counts as a fallback.
  */
 @Service

@@ -260,11 +260,9 @@ class StepGroupLifecycleTest {
      * follows from the completion, in the same order.
      */
     private void completeAndFollowUp(StepInstance stepInstance, OffsetDateTime at) {
-        // At is a clinical time, so a verdict already reached may be revised.
-        service.completeStepInstance(stepInstance, UUID.randomUUID(), "test", at, true);
+        service.completeStepInstance(stepInstance, UUID.randomUUID(), "test", at);
         Enrollment enrollment = enrollmentLoader.lockAndLoad(stepInstance.getProtocolInstance());
         orderViolationDetector.detectOrderViolations(enrollment, stepInstance);
-        orderViolationDetector.withdrawResolvedViolations(enrollment, stepInstance);
         orderViolationDetector.recordRevealedViolations(enrollment, stepInstance);
         progressiveInstantiationService.instantiateDependents(enrollment, stepInstance);
         mandatoryStepBackfillService.backfillMissingMandatorySteps(enrollment, stepInstance);

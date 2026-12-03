@@ -43,8 +43,8 @@ public class MatcherEventLog {
 
     /**
      * Whether the occurrence time the event's completions were stamped with is a genuine clinical time
-     * extracted from the payload — true — or a fallback: the envelope time, the processing clock, or a
-     * future time clamped to the clock — false. Null for rows written before this was recorded (V10),
+     * extracted from the payload, with a time of day — true — or a fallback: a date with no time of day,
+     * the envelope time, the processing clock, or a future time clamped to the clock — false. Null for rows written before this was recorded (V9),
      * which every reader treats as a fallback. The order check compares two completions by clinical time
      * only when both are genuine; see {@code OrderViolationDetector}.
      */

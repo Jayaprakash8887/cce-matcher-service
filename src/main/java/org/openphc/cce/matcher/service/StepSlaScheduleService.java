@@ -32,9 +32,8 @@ import java.util.List;
  * <p>Rows are written with {@link Propagation#MANDATORY} so they can only ever be created inside the
  * caller's transaction — a step and its schedule commit or roll back together, and there is no window
  * in which a step exists with no schedule (or a schedule with no step). The same holds for the
- * {@code MET_CONDITION_REACHED} / {@code OVERDUE_CONDITION_REACHED} row {@link #scheduleMetIfOnTime} and
- * {@link #scheduleOverdueIfLateButNotMissed} add at completion: it commits with the {@code completed_at}
- * it stands for.
+ * {@code MET_CONDITION_REACHED} row {@link #scheduleMetIfOnTime} adds at completion: it commits with
+ * the {@code completed_at} it stands for.
  *
  * <p>Write-only. Reading a step's thresholds back is
  * {@link org.openphc.cce.common.sla.SlaThresholdReader}, shared with the Step SLA Service so the
@@ -143,53 +142,6 @@ public class StepSlaScheduleService {
 
         log.debug("Step {} (actionId={}) was recorded at {}, by its due date of {} — MET scheduled",
                 step.getId(), step.getActionId(), completedAt, step.getDueDate());
-    }
-
-    /**
-     * Record that a step's work was recorded after its due date but by its missed date, as an
-     * {@code OVERDUE_CONDITION_REACHED} row the Step SLA Service applies on its next cycle.
-     *
-     * <p>Usually that changes nothing: the due-date row has made the step {@code OVERDUE} already, or
-     * will. The row is for the event delivered after the missed date had passed on the wall clock — a
-     * facility that was offline, a replay — when the step was written off as {@code MISSED} for want
-     * of the very evidence this completion supplies. Deadlines are judged by when the work happened,
-     * so the Step SLA Service revises such a step to {@code OVERDUE} and withdraws its {@code MISSED}
-     * deviation. Like {@link #scheduleMetIfOnTime}, this schedules the question; the answer is read
-     * off the step there.
-     *
-     * <p>Only a step with a missed date: without one the due-date row's {@code OVERDUE} is the whole
-     * verdict, and a step completed on time or after its missed date has nothing to ask here. Mandatory
-     * steps only, like every other row.
-     *
-     * @param step        the step just completed, with its {@code completed_at} already set
-     * @param completedAt the clinical time the work was recorded at
-     */
-    public void scheduleOverdueIfLateButNotMissed(StepInstance step, OffsetDateTime completedAt) {
-        if (!RequiredBehavior.isMandatory(step.getRequiredBehavior())) {
-            return;
-        }
-        if (step.getDueDate() == null || completedAt == null || !completedAt.isAfter(step.getDueDate())) {
-            return;
-        }
-        OffsetDateTime missedDate = transitionRepository.findByStepInstanceId(step.getId()).stream()
-                .filter(row -> row.getTransitionType() == SlaTransitionType.MISSED_DATE_REACHED)
-                .map(StepSlaStateTransition::getProcessBy)
-                .findFirst()
-                .orElse(null);
-        if (missedDate == null || completedAt.isAfter(missedDate)) {
-            return;
-        }
-
-        transitionRepository.save(StepSlaStateTransition.builder()
-                .stepInstance(step)
-                .transitionType(SlaTransitionType.OVERDUE_CONDITION_REACHED)
-                .processBy(completedAt)
-                .nextAttemptAt(completedAt)
-                .build());
-
-        log.debug("Step {} (actionId={}) was recorded at {}, after its due date of {} but by its missed date "
-                        + "of {} — OVERDUE condition scheduled",
-                step.getId(), step.getActionId(), completedAt, step.getDueDate(), missedDate);
     }
 
     private void addIfScheduled(List<StepSlaStateTransition> rows, StepInstance step,
