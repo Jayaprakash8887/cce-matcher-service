@@ -280,7 +280,9 @@ public class MatcherEngine {
      *   <li>the step instance the event completes, found or created (see
      *       {@link StepInstanceService#stepInstanceForEvent});</li>
      *   <li>its completion;</li>
-     *   <li>what follows from the completion, in this order: the order-violation check, progressive
+     *   <li>what follows from the completion, in this order: the order-violation check (this step against
+     *       its predecessors, then — judged by clinical time — the violations of steps already completed
+     *       after it that this event resolves), progressive
      *       instantiation, then backfill. Backfill runs last on purpose: a backfilled step instance must not
      *       count as an incomplete prerequisite of the completion that revealed it, nor be created for a
      *       step that progressive instantiation has just created;</li>
@@ -298,6 +300,7 @@ public class MatcherEngine {
         // so it works on the enrollment as read under its lock.
         Enrollment enrollment = enrollmentLoader.lockAndLoad(protocolInstance);
         orderViolationDetector.detectOrderViolations(enrollment, stepInstance);
+        orderViolationDetector.withdrawResolvedViolations(enrollment, stepInstance);
         progressiveInstantiationService.instantiateDependents(enrollment, stepInstance);
         mandatoryStepBackfillService.backfillMissingMandatorySteps(enrollment, stepInstance);
 

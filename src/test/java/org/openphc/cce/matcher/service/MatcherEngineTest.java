@@ -155,6 +155,8 @@ class MatcherEngineTest {
                     eq(step), eq(eventLog.getId()), eq(event.getSource()), any());
             inOrder.verify(enrollmentLoader).lockAndLoad(protocolInstance);
             inOrder.verify(orderViolationDetector).detectOrderViolations(enrollment, step);
+            // Then, as a predecessor: the violations of steps already completed after it that it resolves.
+            inOrder.verify(orderViolationDetector).withdrawResolvedViolations(enrollment, step);
             inOrder.verify(progressiveInstantiationService).instantiateDependents(enrollment, step);
             inOrder.verify(mandatoryStepBackfillService).backfillMissingMandatorySteps(enrollment, step);
             inOrder.verify(intelligenceActionEvaluator).evaluateOnCompletion(eq(step), any());

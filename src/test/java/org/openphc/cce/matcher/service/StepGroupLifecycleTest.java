@@ -258,6 +258,7 @@ class StepGroupLifecycleTest {
         service.completeStepInstance(stepInstance, UUID.randomUUID(), "test", at);
         Enrollment enrollment = enrollmentLoader.lockAndLoad(stepInstance.getProtocolInstance());
         orderViolationDetector.detectOrderViolations(enrollment, stepInstance);
+        orderViolationDetector.withdrawResolvedViolations(enrollment, stepInstance);
         progressiveInstantiationService.instantiateDependents(enrollment, stepInstance);
         mandatoryStepBackfillService.backfillMissingMandatorySteps(enrollment, stepInstance);
     }

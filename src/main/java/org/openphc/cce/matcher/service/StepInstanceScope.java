@@ -9,6 +9,7 @@ import org.openphc.cce.common.repository.StepGroupInstanceRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -70,6 +71,34 @@ public class StepInstanceScope {
                                               StepGroupInstance fromGroupInstance) {
         return stepInstancesInScope(enrollment, stepActionId, fromGroupInstance).stream()
                 .anyMatch(StepInstanceScope::isOutstanding);
+    }
+
+    /**
+     * Whether {@code stepActionId} has a step instance that counts for work in {@code fromGroupInstance}
+     * and had not been done by {@code at}, judged by clinical time: still outstanding (see
+     * {@link #isOutstanding}), or completed at a clinical time after {@code at}. The order check asks
+     * this of a completed step's predecessors, so the order steps were done in decides, not the order
+     * their events arrived in.
+     *
+     * @param at the clinical time the work in {@code fromGroupInstance} was done; null asks only whether
+     *           a step instance is outstanding
+     */
+    public boolean hasStepInstanceNotDoneBy(Enrollment enrollment, String stepActionId,
+                                            StepGroupInstance fromGroupInstance, OffsetDateTime at) {
+        return stepInstancesInScope(enrollment, stepActionId, fromGroupInstance).stream()
+                .anyMatch(stepInstance -> isNotDoneBy(stepInstance, at));
+    }
+
+    /**
+     * Whether a step instance had not been done by {@code at}: outstanding, or completed after it. A
+     * completion with no recorded time, or a null {@code at}, cannot be placed after anything, so it
+     * counts as done — as it did before clinical times were compared.
+     */
+    static boolean isNotDoneBy(StepInstance stepInstance, OffsetDateTime at) {
+        if (stepInstance.getStepStatus() == StepStatus.COMPLETED) {
+            return at != null && stepInstance.getCompletedAt() != null && stepInstance.getCompletedAt().isAfter(at);
+        }
+        return isOutstanding(stepInstance);
     }
 
     /**

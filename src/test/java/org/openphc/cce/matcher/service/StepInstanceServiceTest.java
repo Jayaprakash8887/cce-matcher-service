@@ -120,6 +120,7 @@ class StepInstanceServiceTest {
         service.completeStepInstance(stepInstance, matchedEventId, completedBySource, occurredAt);
         Enrollment enrollment = enrollmentLoader.lockAndLoad(stepInstance.getProtocolInstance());
         orderViolationDetector.detectOrderViolations(enrollment, stepInstance);
+        orderViolationDetector.withdrawResolvedViolations(enrollment, stepInstance);
         progressiveInstantiationService.instantiateDependents(enrollment, stepInstance);
         mandatoryStepBackfillService.backfillMissingMandatorySteps(enrollment, stepInstance);
     }
@@ -286,6 +287,8 @@ class StepInstanceServiceTest {
             completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
 
             verify(slaScheduleService).scheduleMetIfOnTime(eq(step), any(OffsetDateTime.class));
+            // Asked on every completion; it decides for itself whether the work was late but not missed.
+            verify(slaScheduleService).scheduleOverdueIfLateButNotMissed(eq(step), any(OffsetDateTime.class));
             assertNull(step.getSlaStatus(), "sla_status is still Step SLA's to write");
         }
 
@@ -943,6 +946,190 @@ class StepInstanceServiceTest {
 
             verify(deviationRecorder, never()).recordDeviation(
                     any(), eq(DeviationType.ORDER_VIOLATION), any());
+        }
+    }
+
+    /**
+     * Order judged by clinical time: whichever of two events arrives last, the deviations left are the
+     * ones the clinical times call for. vitals (must) comes before review (must).
+     */
+    @Nested
+    class OrderByClinicalTime {
+
+        private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        private ProtocolInstance protocolInstance;
+        private StepInstance vitals;
+        private StepInstance review;
+
+        @BeforeEach
+        void journey() {
+            protocolInstance = buildProtocolInstanceWithDefinition();
+            vitals = openStep("vitals");
+            review = openStep("review");
+            lenient().when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+            lenient().when(stepInstanceRepository.findByProtocolInstanceId(protocolInstance.getId()))
+                    .thenReturn(List.of(vitals, review));
+            stubProtocol(List.of(
+                    new PlanDefinitionParser.StepMetadata("vitals", "Vitals", List.of(), List.of(), null, 1, "must",
+                            List.of()),
+                    new PlanDefinitionParser.StepMetadata("review", "Review", List.of(), List.of(
+                            new PlanDefinitionParser.RelatedStepInfo("vitals", "after-end", BigDecimal.ZERO, "d")),
+                            null, 1, "must", List.of())));
+        }
+
+        private StepInstance openStep(String actionId) {
+            StepInstance step = StepInstance.builder()
+                    .id(UUID.randomUUID())
+                    .protocolInstance(protocolInstance)
+                    .actionId(actionId)
+                    .repeatIndex(0)
+                    .stepStatus(StepStatus.NOT_STARTED)
+                    .requiredBehavior("must")
+                    .build();
+            stubThresholds(step, now.plusDays(1), null);
+            return step;
+        }
+
+        private Deviation violationOf(StepInstance step, List<String> incompletePrerequisites) {
+            Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("incompletePrerequisites", incompletePrerequisites);
+            metadata.put("completedActionId", step.getActionId());
+            return Deviation.builder().id(UUID.randomUUID()).stepInstance(step)
+                    .deviationType(DeviationType.ORDER_VIOLATION)
+                    .metadata(objectMapper.valueToTree(metadata)).build();
+        }
+
+        @Test
+        void stepsDoneInOrder_eventsArrivingReversed_theViolationIsWithdrawn() {
+            // The review's event arrives first: vitals is still outstanding, so a violation is recorded.
+            Deviation violation = violationOf(review, List.of("vitals"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            verify(intelligenceActionEvaluator).evaluateOnDeviation(review, violation);
+
+            // Then the vitals' event, taken a minute before the review.
+            when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+
+            verify(deviationRecorder).withdrawDeviation(eq(violation), anyString());
+            verify(deviationRecorder, never()).reviseMetadata(any(), any());
+            // Nothing is raised for a withdrawal.
+            verify(intelligenceActionEvaluator, times(1)).evaluateOnDeviation(any(), any());
+        }
+
+        @Test
+        void stepsDoneInOrder_eventsArrivingInOrder_noViolationAndNothingToWithdraw() {
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
+            // No completed successor when vitals completed, so not even a lookup.
+            verify(deviationRecorder, never()).findDeviations(anyCollection(), any());
+        }
+
+        @Test
+        void stepsDoneOutOfOrder_eventsArrivingInOrder_isAViolation() {
+            // Vitals' event arrives first but vitals was taken after the review: the review was done
+            // while vitals was outstanding, whatever order the events came in.
+            Deviation violation = violationOf(review, List.of("vitals"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+
+            verify(deviationRecorder).recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION),
+                    argThat(metadata -> List.of("vitals").equals(metadata.get("incompletePrerequisites"))));
+        }
+
+        @Test
+        void stepsDoneOutOfOrder_eventsArrivingReversed_theViolationStays() {
+            Deviation violation = violationOf(review, List.of("vitals"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+
+            // Vitals was done after the review: its completion resolves nothing.
+            verify(deviationRecorder, never()).withdrawDeviation(any(), any());
+        }
+
+        @Test
+        void bothRecordedAtTheSameInstant_inEitherOrder_isNoViolation() {
+            // One encounter recording both: the order check is inclusive, as the SLA is.
+            Deviation violation = violationOf(review, List.of("vitals"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+            OffsetDateTime encounter = now.minusMinutes(5);
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", encounter);
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", encounter);
+
+            verify(deviationRecorder).withdrawDeviation(eq(violation), anyString());
+        }
+
+        @Test
+        void aViolationNamingAnotherOutstandingPrerequisite_keepsIt() {
+            // review also waits on triage (must), still outstanding: the violation stays, naming only it.
+            StepInstance triage = openStep("triage");
+            when(stepInstanceRepository.findByProtocolInstanceId(protocolInstance.getId()))
+                    .thenReturn(List.of(vitals, triage, review));
+            stubProtocol(List.of(
+                    new PlanDefinitionParser.StepMetadata("vitals", "Vitals", List.of(), List.of(), null, 1, "must",
+                            List.of()),
+                    new PlanDefinitionParser.StepMetadata("triage", "Triage", List.of(), List.of(), null, 1, "must",
+                            List.of()),
+                    new PlanDefinitionParser.StepMetadata("review", "Review", List.of(), List.of(
+                            new PlanDefinitionParser.RelatedStepInfo("vitals", "after-end", BigDecimal.ZERO, "d"),
+                            new PlanDefinitionParser.RelatedStepInfo("triage", "after-end", BigDecimal.ZERO, "d")),
+                            null, 1, "must", List.of())));
+            Deviation violation = violationOf(review, List.of("triage", "vitals"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+
+            verify(deviationRecorder, never()).withdrawDeviation(any(), any());
+            verify(deviationRecorder).reviseMetadata(eq(violation), argThat(metadata ->
+                    List.of("triage").equals(metadata.get("incompletePrerequisites"))
+                            && metadata.containsKey("completedActionId")));
+        }
+
+        @Test
+        void aViolationNotNamingTheCompletedStep_isLeftAlone() {
+            Deviation violation = violationOf(review, List.of("something-else"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+
+            verify(deviationRecorder, never()).withdrawDeviation(any(), any());
+            verify(deviationRecorder, never()).reviseMetadata(any(), any());
+        }
+
+        @Test
+        void anOptionalStepNamesNoViolation_soItsCompletionLooksForNone() {
+            stubProtocol(List.of(
+                    new PlanDefinitionParser.StepMetadata("vitals", "Vitals", List.of(), List.of(), null, 1, "could",
+                            List.of()),
+                    new PlanDefinitionParser.StepMetadata("review", "Review", List.of(), List.of(
+                            new PlanDefinitionParser.RelatedStepInfo("vitals", "after-end", BigDecimal.ZERO, "d")),
+                            null, 1, "must", List.of())));
+            vitals.setRequiredBehavior("could");
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+
+            verify(deviationRecorder, never()).findDeviations(anyCollection(), any());
         }
     }
 

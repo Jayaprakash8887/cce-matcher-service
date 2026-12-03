@@ -168,8 +168,10 @@ public class StepInstanceService {
      * and backfill.
      *
      * <p>Completability depends only on {@link StepStatus} — a step whose SLA is already
-     * {@link SlaStatus#MISSED} can still be completed by a late event. The step instance then records
-     * both facts: the event arrived, and the SLA was missed.
+     * {@link SlaStatus#MISSED} can still be completed by a late event. Its SLA is then judged again by
+     * the Step SLA Service from the clinical time this records, not from when the event arrived: work
+     * done by the due date becomes {@code MET}, work done by the missed date {@code OVERDUE}, and work
+     * done after it stays {@code MISSED}.
      */
     void completeStepInstance(StepInstance stepInstance, UUID matchedEventId, String completedBySource,
                               OffsetDateTime occurredAt) {
@@ -203,6 +205,9 @@ public class StepInstanceService {
         // The Step SLA Service takes the row on its next cycle; without it, a step completed weeks
         // early would sit unjudged until its due date arrived.
         slaScheduleService.scheduleMetIfOnTime(stepInstance, completedAt);
+        // Work recorded late but before the step was written off: the verdict is OVERDUE, never MISSED,
+        // even if the missed date passed on the wall clock before this event arrived.
+        slaScheduleService.scheduleOverdueIfLateButNotMissed(stepInstance, completedAt);
 
         // Capture the COMPLETED transition in append-only history.
         stateTransitionHistoryWriter.recordStepInstanceTransition(stepInstance, now);
