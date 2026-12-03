@@ -73,6 +73,10 @@ class StepGroupLifecycleTest {
     @Mock private ParsedProtocolCache parsedProtocolCache;
     @Mock private DeviationRecorder deviationRecorder;
     @Mock private IntelligenceActionEvaluator intelligenceActionEvaluator;
+
+    // Default (unstubbed) false: every completion time a fallback, i.e. the arrival-order rule.
+    @Mock
+    private ClinicalTimeEvidence clinicalTimeEvidence;
     @Mock private StateTransitionHistoryWriter stateTransitionHistoryWriter;
     @Mock private StepSlaScheduleService slaScheduleService;
     @Mock private SlaThresholdReader slaThresholdReader;
@@ -107,7 +111,8 @@ class StepGroupLifecycleTest {
         service = new StepInstanceService(stepInstanceRepository, enrollmentLoader, stateTransitionHistoryWriter,
                 slaScheduleService, groupService, stepCreationService);
         orderViolationDetector =
-                new OrderViolationDetector(stepInstanceScope, deviationRecorder, intelligenceActionEvaluator);
+                new OrderViolationDetector(stepInstanceScope, deviationRecorder, intelligenceActionEvaluator,
+                        clinicalTimeEvidence);
         progressiveInstantiationService = new ProgressiveInstantiationService(groupService, stepInstanceScope,
                 stepCreationService, slaThresholdReader);
         mandatoryStepBackfillService =

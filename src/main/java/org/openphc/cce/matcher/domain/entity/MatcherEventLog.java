@@ -41,6 +41,16 @@ public class MatcherEventLog {
     @Column(columnDefinition = "jsonb")
     private JsonNode data;
 
+    /**
+     * Whether the occurrence time the event's completions were stamped with is a genuine clinical time
+     * extracted from the payload — true — or a fallback: the envelope time, the processing clock, or a
+     * future time clamped to the clock — false. Null for rows written before this was recorded (V10),
+     * which every reader treats as a fallback. The order check compares two completions by clinical time
+     * only when both are genuine; see {@code OrderViolationDetector}.
+     */
+    @Column(name = "occurred_at_clinical")
+    private Boolean occurredAtClinical;
+
     @Column(name = "received_at", nullable = false)
     private OffsetDateTime receivedAt;
 

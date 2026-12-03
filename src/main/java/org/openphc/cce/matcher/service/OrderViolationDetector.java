@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Order violations, one of the checks that follow a step instance's completion: a step done before one
@@ -40,6 +41,11 @@ import java.util.UUID;
  * </ul>
  * Arrival order then makes no difference: whichever event arrives last, the deviations left are the
  * ones the clinical times call for.
+ *
+ * <p>Only genuine clinical times are compared. Where either completion's time is a fallback — the
+ * envelope time or the processing clock, when the payload carried no clinical time (see
+ * {@link ClinicalTimeEvidence}) — that pair keeps the arrival-order behaviour: a predecessor completed
+ * first counts as done, and a violation recorded while it was outstanding stands.
  */
 @Service
 @Transactional
@@ -50,13 +56,16 @@ public class OrderViolationDetector {
     private final StepInstanceScope stepInstanceScope;
     private final DeviationRecorder deviationRecorder;
     private final IntelligenceActionEvaluator intelligenceActionEvaluator;
+    private final ClinicalTimeEvidence clinicalTimeEvidence;
 
     public OrderViolationDetector(StepInstanceScope stepInstanceScope,
                                   DeviationRecorder deviationRecorder,
-                                  IntelligenceActionEvaluator intelligenceActionEvaluator) {
+                                  IntelligenceActionEvaluator intelligenceActionEvaluator,
+                                  ClinicalTimeEvidence clinicalTimeEvidence) {
         this.stepInstanceScope = stepInstanceScope;
         this.deviationRecorder = deviationRecorder;
         this.intelligenceActionEvaluator = intelligenceActionEvaluator;
+        this.clinicalTimeEvidence = clinicalTimeEvidence;
     }
 
     /**
@@ -77,7 +86,7 @@ public class OrderViolationDetector {
                 .distinct()
                 .filter(mustStepIds::contains)
                 .filter(predecessorId -> stepInstanceScope.hasStepInstanceNotDoneBy(enrollment, predecessorId,
-                        completedStepInstance.getStepGroupInstance(), completedStepInstance.getCompletedAt()))
+                        completedStepInstance, comparableWith(completedStepInstance)))
                 .toList();
         if (incompletePrerequisites.isEmpty()) {
             return;
@@ -104,6 +113,9 @@ public class OrderViolationDetector {
      * Withdraw the order violations {@code completedStepInstance} resolves: steps that name it as a
      * mandatory predecessor, were completed at or after its clinical time, and recorded an
      * {@code ORDER_VIOLATION} only because this event had not arrived yet.
+     *
+     * <p>Only where both completions carry a genuine clinical time; otherwise the arrival-order
+     * behaviour holds and the violation stands.
      *
      * <p>Each such violation is judged again for this predecessor alone, by the same rule
      * {@link #detectOrderViolations} applies — {@link StepInstanceScope#hasStepInstanceNotDoneBy} at the
@@ -150,8 +162,11 @@ public class OrderViolationDetector {
             StepInstance successor = candidates.get(deviation.getStepInstance().getId());
             List<String> incompletePrerequisites = incompletePrerequisites(deviation);
             if (successor == null || !incompletePrerequisites.contains(predecessorId)
-                    || stepInstanceScope.hasStepInstanceNotDoneBy(enrollment, predecessorId,
-                            successor.getStepGroupInstance(), successor.getCompletedAt())) {
+                    // Ordered by arrival unless both times are clinical: the successor was done while
+                    // this predecessor was outstanding, and that stands.
+                    || !clinicalTimeEvidence.bothClinical(successor, completedStepInstance)
+                    || stepInstanceScope.hasStepInstanceNotDoneBy(enrollment, predecessorId, successor,
+                            comparableWith(successor))) {
                 continue;
             }
 
@@ -171,6 +186,11 @@ public class OrderViolationDetector {
                         remaining);
             }
         }
+    }
+
+    /** Whether a step instance's completion time may be compared with {@code work}'s: both clinical. */
+    private Predicate<StepInstance> comparableWith(StepInstance work) {
+        return stepInstance -> clinicalTimeEvidence.bothClinical(work, stepInstance);
     }
 
     /** Whether {@code predecessor} is one of {@code predecessorId}'s step instances that count for {@code successor}. */

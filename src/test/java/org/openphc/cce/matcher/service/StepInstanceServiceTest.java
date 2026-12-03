@@ -58,6 +58,10 @@ class StepInstanceServiceTest {
     @Mock
     private IntelligenceActionEvaluator intelligenceActionEvaluator;
 
+    // Default (unstubbed) false: every completion time a fallback, i.e. the arrival-order rule.
+    @Mock
+    private ClinicalTimeEvidence clinicalTimeEvidence;
+
     @Mock
     private StateTransitionHistoryWriter stateTransitionHistoryWriter;
 
@@ -94,7 +98,8 @@ class StepInstanceServiceTest {
         service = new StepInstanceService(stepInstanceRepository, enrollmentLoader, stateTransitionHistoryWriter,
                 slaScheduleService, stepGroupService, stepCreationService);
         orderViolationDetector =
-                new OrderViolationDetector(stepInstanceScope, deviationRecorder, intelligenceActionEvaluator);
+                new OrderViolationDetector(stepInstanceScope, deviationRecorder, intelligenceActionEvaluator,
+                        clinicalTimeEvidence);
         progressiveInstantiationService = new ProgressiveInstantiationService(stepGroupService, stepInstanceScope,
                 stepCreationService, slaThresholdReader);
         mandatoryStepBackfillService =
@@ -287,9 +292,57 @@ class StepInstanceServiceTest {
             completeAndFollowUp(step, UUID.randomUUID(), "test-source", null);
 
             verify(slaScheduleService).scheduleMetIfOnTime(eq(step), any(OffsetDateTime.class));
-            // Asked on every completion; it decides for itself whether the work was late but not missed.
-            verify(slaScheduleService).scheduleOverdueIfLateButNotMissed(eq(step), any(OffsetDateTime.class));
             assertNull(step.getSlaStatus(), "sla_status is still Step SLA's to write");
+        }
+
+        @Test
+        void aClinicalTimeOnAStepAlreadyJudged_schedulesBothCompletionRows() {
+            // The event arrived after a deadline judged the step; its clinical time may revise that.
+            OffsetDateTime dueDate = OffsetDateTime.now(ZoneOffset.UTC).minusDays(10);
+            StepInstance step = buildStep(StepStatus.NOT_STARTED, SlaStatus.MISSED, dueDate, dueDate.plusDays(1));
+            step.setDueDate(dueDate);
+            step.setRequiredBehavior("must");
+            when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+            OffsetDateTime clinical = dueDate.minusMinutes(5);
+
+            service.completeStepInstance(step, UUID.randomUUID(), "test-source", clinical, true);
+
+            verify(slaScheduleService).scheduleMetIfOnTime(step, clinical);
+            verify(slaScheduleService).scheduleOverdueIfLateButNotMissed(step, clinical);
+        }
+
+        @Test
+        void aFallbackTimeOnAStepAlreadyJudged_schedulesNoRevision() {
+            // An envelope time held back for days can fall before the due date, but it says when the event
+            // was sent, not when the work was done: the verdict already reached stands.
+            OffsetDateTime dueDate = OffsetDateTime.now(ZoneOffset.UTC).minusDays(10);
+            StepInstance step = buildStep(StepStatus.NOT_STARTED, SlaStatus.MISSED, dueDate, dueDate.plusDays(1));
+            step.setDueDate(dueDate);
+            step.setRequiredBehavior("must");
+            when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+            service.completeStepInstance(step, UUID.randomUUID(), "test-source", dueDate.minusMinutes(5), false);
+
+            verify(slaScheduleService, never()).scheduleMetIfOnTime(any(), any());
+            verify(slaScheduleService, never()).scheduleOverdueIfLateButNotMissed(any(), any());
+        }
+
+        @Test
+        void noTimeAtAll_isTheProcessingClock_soAPassedDeadlineCannotBeMet() {
+            // The last-resort fallback is the arrival itself: after any deadline that has passed. The
+            // MET row is still asked for an unjudged step — its own check finds the work late.
+            OffsetDateTime dueDate = OffsetDateTime.now(ZoneOffset.UTC).minusDays(10);
+            StepInstance step = buildStep(StepStatus.NOT_STARTED, null, dueDate, dueDate.plusDays(1));
+            step.setDueDate(dueDate);
+            step.setRequiredBehavior("must");
+            when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+            service.completeStepInstance(step, UUID.randomUUID(), "test-source", null, false);
+
+            ArgumentCaptor<OffsetDateTime> completedAt = ArgumentCaptor.forClass(OffsetDateTime.class);
+            verify(slaScheduleService).scheduleMetIfOnTime(eq(step), completedAt.capture());
+            assertTrue(completedAt.getValue().isAfter(dueDate));
+            verify(slaScheduleService, never()).scheduleOverdueIfLateButNotMissed(any(), any());
         }
 
         @Test
@@ -969,6 +1022,8 @@ class StepInstanceServiceTest {
             lenient().when(stepInstanceRepository.save(any())).thenAnswer(i -> i.getArgument(0));
             lenient().when(stepInstanceRepository.findByProtocolInstanceId(protocolInstance.getId()))
                     .thenReturn(List.of(vitals, review));
+            // Both events carried a clinical time, unless a test says otherwise.
+            lenient().when(clinicalTimeEvidence.bothClinical(any(), any())).thenReturn(true);
             stubProtocol(List.of(
                     new PlanDefinitionParser.StepMetadata("vitals", "Vitals", List.of(), List.of(), null, 1, "must",
                             List.of()),
@@ -1069,6 +1124,36 @@ class StepInstanceServiceTest {
             completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", encounter);
 
             verify(deviationRecorder).withdrawDeviation(eq(violation), anyString());
+        }
+
+        @Test
+        void eventsArrivingReversed_withoutClinicalTimes_keepTheArrivalOrderViolation() {
+            // Either time a fallback (envelope or clock): the pair is not ordered by those times — the
+            // review was recorded while vitals was outstanding, and that violation stands.
+            when(clinicalTimeEvidence.bothClinical(any(), any())).thenReturn(false);
+            Deviation violation = violationOf(review, List.of("vitals"));
+            when(deviationRecorder.recordDeviation(eq(review), eq(DeviationType.ORDER_VIOLATION), any()))
+                    .thenReturn(violation);
+            lenient().when(deviationRecorder.findDeviations(anyCollection(), eq(DeviationType.ORDER_VIOLATION)))
+                    .thenReturn(List.of(violation));
+
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+
+            verify(deviationRecorder, never()).withdrawDeviation(any(), any());
+            verify(deviationRecorder, never()).reviseMetadata(any(), any());
+        }
+
+        @Test
+        void eventsArrivingInOrder_withAFallbackTime_raiseNoNewViolation() {
+            // Vitals' completion time is a fallback later than the review's clinical time: under the
+            // arrival rule vitals was done first, so no violation is invented from the comparison.
+            when(clinicalTimeEvidence.bothClinical(any(), any())).thenReturn(false);
+
+            completeAndFollowUp(vitals, UUID.randomUUID(), "test-source", now.minusMinutes(1));
+            completeAndFollowUp(review, UUID.randomUUID(), "test-source", now.minusMinutes(2));
+
+            verify(deviationRecorder, never()).recordDeviation(any(), eq(DeviationType.ORDER_VIOLATION), any());
         }
 
         @Test
