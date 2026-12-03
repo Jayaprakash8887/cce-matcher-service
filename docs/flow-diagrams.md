@@ -304,6 +304,13 @@ Matcher records exactly one deviation type, `ORDER_VIOLATION`. It is detected on
 time-driven `OVERDUE` and `MISSED` deviations are recorded by the CCE Step SLA Service (§3). That service
 also owns intelligence evaluation for them.
 
+The rule follows the order events reach CCE, not clinical times. A step completed while a mandatory
+predecessor is still outstanding gets an `ORDER_VIOLATION` at once. Steps done in the right order but
+delivered the other way round get a violation, and it stays. Steps done out of order but delivered in
+the right order get none. See
+[Architecture Overview §6.1](architecture-overview.md#61-step-instance) and the
+[known issue](https://github.com/openphc/cce-step-sla-service/blob/release-2.1.0/docs/known-issues.md#3-order-violations-follow-the-order-events-reach-cce-matcher-service).
+
 > **Intelligence action evaluation** is triggered after the deviation is recorded. See §6 for the full intelligence pipeline flow.
 
 ```mermaid

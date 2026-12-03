@@ -4,7 +4,6 @@ import org.openphc.cce.common.deviation.DeviationRecorder;
 import org.openphc.cce.common.entity.Deviation;
 import org.openphc.cce.common.entity.StepInstance;
 import org.openphc.cce.common.enums.DeviationType;
-import org.openphc.cce.common.enums.StepStatus;
 import org.openphc.cce.common.fhir.PlanDefinitionParser;
 import org.openphc.cce.common.intelligence.IntelligenceActionEvaluator;
 import org.slf4j.Logger;
@@ -12,46 +11,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import tools.jackson.databind.JsonNode;
-
-import java.time.OffsetDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
-import java.util.function.Predicate;
 
 /**
- * Order violations, one of the checks that follow a step instance's completion: a step done before one
- * of its mandatory predecessors is recorded as an {@code ORDER_VIOLATION} deviation.
- *
- * <h2>Judged by clinical time</h2>
- * A new violation is judged by the order the work was done in, not the order its events arrived in
- * (decided 2026-12-01). Events arrive late or in batches — an offline facility, a replay, a back-fill —
- * so two checks follow each completion:
- * <ul>
- *   <li>{@link #detectOrderViolations}: the completed step against its predecessors. A predecessor
- *       counts as not done if it is outstanding, or was completed at a clinical time after this step's
- *       (see {@link StepInstanceScope#hasStepInstanceNotDoneBy}).</li>
- *   <li>{@link #recordRevealedViolations}: the completed step as a predecessor, against steps already
- *       completed before it. When they completed, this step may not have counted as outstanding: it had
- *       no step instance yet, or its SLA was already {@code MISSED}. Its event now shows it was done
- *       after them, so their violation is recorded.</li>
- * </ul>
- *
- * <h2>Nothing is withdrawn</h2>
- * A violation once recorded stays, by decision. Say a review's event arrives before the vitals' event,
- * though the vitals were taken first. The review is recorded while vitals is outstanding, so it gets an
- * {@code ORDER_VIOLATION}. When the vitals' event arrives and shows it was done first, that violation is
- * not withdrawn. Late-arriving evidence is a known issue, recorded in cce-step-sla-service.
- *
- * <p>Only genuine clinical times are compared: a time of day with an offset, from the payload (see
- * {@link ClinicalTimeEvidence}). Where either completion's time is a fallback — a date only, the
- * envelope time or the processing clock — that pair keeps the arrival-order behaviour: a predecessor
- * completed first counts as done.
+ * Order violations, one of the checks that follow a step instance's completion: a step completed while
+ * one of its mandatory predecessors is still outstanding is recorded as an {@code ORDER_VIOLATION}
+ * deviation.
  */
 @Service
 @Transactional
@@ -62,23 +30,19 @@ public class OrderViolationDetector {
     private final StepInstanceScope stepInstanceScope;
     private final DeviationRecorder deviationRecorder;
     private final IntelligenceActionEvaluator intelligenceActionEvaluator;
-    private final ClinicalTimeEvidence clinicalTimeEvidence;
 
     public OrderViolationDetector(StepInstanceScope stepInstanceScope,
                                   DeviationRecorder deviationRecorder,
-                                  IntelligenceActionEvaluator intelligenceActionEvaluator,
-                                  ClinicalTimeEvidence clinicalTimeEvidence) {
+                                  IntelligenceActionEvaluator intelligenceActionEvaluator) {
         this.stepInstanceScope = stepInstanceScope;
         this.deviationRecorder = deviationRecorder;
         this.intelligenceActionEvaluator = intelligenceActionEvaluator;
-        this.clinicalTimeEvidence = clinicalTimeEvidence;
     }
 
     /**
      * Detect order violations: when a step completes, check whether any of its mandatory
-     * ({@code requiredBehavior="must"}) immediate predecessors had not been done by the step's clinical
-     * time, where the step completed — still outstanding, or completed later (see
-     * {@link StepInstanceScope#hasStepInstanceNotDoneBy}). The immediate predecessors of
+     * ({@code requiredBehavior="must"}) immediate predecessors is still outstanding (see
+     * {@link StepInstanceScope#isOutstanding}), where the step completed. The immediate predecessors of
      * step X are the prerequisites the normalized dependency graph records for it (see
      * {@link PlanDefinitionParser#buildDependencyGraph}).
      */
@@ -91,173 +55,27 @@ public class OrderViolationDetector {
                 .predecessorsOf(completedStepId).stream()
                 .distinct()
                 .filter(mustStepIds::contains)
-                .filter(predecessorId -> stepInstanceScope.hasStepInstanceNotDoneBy(enrollment, predecessorId,
-                        completedStepInstance, comparableWith(completedStepInstance)))
+                .filter(predecessorId -> stepInstanceScope.hasOutstandingStepInstance(enrollment, predecessorId,
+                        completedStepInstance.getStepGroupInstance()))
                 .toList();
         if (incompletePrerequisites.isEmpty()) {
             return;
         }
 
-        // Once per step instance: completing one that is not NOT_STARTED is refused, so this cannot run
-        // twice for one.
-        recordViolation(completedStepInstance, incompletePrerequisites);
-    }
-
-    /**
-     * Record the order violations {@code completedStepInstance} reveals: steps that name it as a mandatory
-     * predecessor and were completed before its clinical time, with no violation naming it.
-     *
-     * <p>When such a step completed, this one did not count as outstanding, so
-     * {@link #detectOrderViolations} found nothing to record:
-     * <ul>
-     *   <li>it had no step instance yet — backfill creates it after the check;</li>
-     *   <li>or its SLA was already {@code MISSED}, which counts as settled (see
-     *       {@link StepInstanceScope#isOutstanding}).</li>
-     * </ul>
-     * This event now shows it was done after them. Had the events arrived the other way round,
-     * {@link #detectOrderViolations} would have recorded the violation. So it is recorded now, and arrival
-     * order makes no difference.
-     *
-     * <p>Only where both completions carry a genuine clinical time. Done at the same instant counts as in
-     * order.
-     *
-     * <p>For each such step:
-     * <ul>
-     *   <li>no {@code ORDER_VIOLATION}: one is recorded naming this step, and intelligence is evaluated
-     *       for it, as {@link #detectOrderViolations} does;</li>
-     *   <li>an {@code ORDER_VIOLATION} naming other prerequisites: this step is added to its
-     *       {@code incompletePrerequisites}. Nothing new is raised;</li>
-     *   <li>one already naming this step: left alone. So a replay records nothing twice.</li>
-     * </ul>
-     *
-     * <p>Cheap on the usual path: events in order leave no completed successor to look at, so no query
-     * is made.
-     */
-    public void recordRevealedViolations(Enrollment enrollment, StepInstance completedStepInstance) {
-        String predecessorId = completedStepInstance.getActionId();
-        OffsetDateTime doneAt = completedStepInstance.getCompletedAt();
-        if (doneAt == null || !isMandatory(enrollment, predecessorId)) {
-            return; // only a mandatory predecessor is ever named in a violation
-        }
-
-        // Completed steps that name it as a predecessor, done before it, in whose scope it counts. Ordered
-        // by arrival unless both times are clinical, so only those pairs are judged again.
-        Map<UUID, StepInstance> doneBefore = completedSuccessors(enrollment, completedStepInstance,
-                successor -> successor.getCompletedAt().isBefore(doneAt));
-        doneBefore.values().removeIf(successor -> !clinicalTimeEvidence.bothClinical(successor, completedStepInstance));
-        if (doneBefore.isEmpty()) {
-            return;
-        }
-
-        Map<UUID, Deviation> violations = new HashMap<>();
-        for (Deviation deviation : deviationRecorder.findDeviations(doneBefore.values(),
-                DeviationType.ORDER_VIOLATION)) {
-            violations.put(deviation.getStepInstance().getId(), deviation);
-        }
-        for (StepInstance successor : doneBefore.values()) {
-            Deviation violation = violations.get(successor.getId());
-            if (violation == null) {
-                recordViolation(successor, List.of(predecessorId));
-            } else if (!incompletePrerequisites(violation).contains(predecessorId)) {
-                addPrerequisite(violation, successor, predecessorId);
-            }
-        }
-    }
-
-    /**
-     * Record an {@code ORDER_VIOLATION} against {@code successor} for the mandatory prerequisites it was
-     * done before, and evaluate intelligence for it.
-     */
-    private void recordViolation(StepInstance successor, List<String> incompletePrerequisites) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("incompletePrerequisites", incompletePrerequisites);
         // Key kept as-is: it is persisted in deviation.metadata and read downstream.
-        metadata.put("completedActionId", successor.getActionId());
+        metadata.put("completedActionId", completedStepId);
 
-        Deviation deviation = deviationRecorder.recordDeviation(successor, DeviationType.ORDER_VIOLATION, metadata);
+        // Once per step instance: completing one that is not NOT_STARTED is refused, so this cannot run
+        // twice for one.
+        Deviation deviation = deviationRecorder.recordDeviation(completedStepInstance,
+                DeviationType.ORDER_VIOLATION, metadata);
 
-        log.warn("Order violation detected: step {} (actionId={}) completed before "
-                        + "prerequisite steps {}",
-                successor.getId(), successor.getActionId(), incompletePrerequisites);
+        log.warn("Order violation detected: step {} (actionId={}) completed while "
+                        + "prerequisite steps {} are still incomplete",
+                completedStepInstance.getId(), completedStepId, incompletePrerequisites);
 
-        intelligenceActionEvaluator.evaluateOnDeviation(successor, deviation);
-    }
-
-    /** Add a prerequisite to an existing {@code ORDER_VIOLATION}'s {@code incompletePrerequisites}. */
-    private void addPrerequisite(Deviation violation, StepInstance successor, String predecessorId) {
-        List<String> incompletePrerequisites = new ArrayList<>(incompletePrerequisites(violation));
-        incompletePrerequisites.add(predecessorId);
-        Map<String, Object> metadata = metadataOf(violation);
-        metadata.put("incompletePrerequisites", incompletePrerequisites);
-        deviationRecorder.updateMetadata(violation, metadata);
-        log.warn("Order violation {} of step {} (actionId={}) now also names {}, recorded after it; "
-                        + "prerequisites: {}",
-                violation.getId(), successor.getId(), successor.getActionId(), predecessorId,
-                incompletePrerequisites);
-    }
-
-    /**
-     * The completed step instances that name {@code predecessor}'s step as an immediate predecessor,
-     * pass {@code completedWhen}, and in whose scope {@code predecessor} counts, by id.
-     * {@code completedWhen} is tested first, so the scope is looked up only for those that pass it.
-     */
-    private Map<UUID, StepInstance> completedSuccessors(Enrollment enrollment, StepInstance predecessor,
-                                                        Predicate<StepInstance> completedWhen) {
-        String predecessorId = predecessor.getActionId();
-        Map<UUID, StepInstance> successors = new LinkedHashMap<>();
-        for (PlanDefinitionParser.StepMetadata step : enrollment.protocol().steps()) {
-            if (!enrollment.protocol().dependencyGraph().predecessorsOf(step.id()).contains(predecessorId)) {
-                continue;
-            }
-            for (StepInstance successor : enrollment.stepInstancesOf(step.id())) {
-                if (successor.getStepStatus() == StepStatus.COMPLETED
-                        && successor.getCompletedAt() != null
-                        && completedWhen.test(successor)
-                        && countsFor(enrollment, predecessorId, predecessor, successor)) {
-                    successors.put(successor.getId(), successor);
-                }
-            }
-        }
-        return successors;
-    }
-
-    /** Whether a step is mandatory ({@code requiredBehavior="must"}): only those are named in a violation. */
-    private static boolean isMandatory(Enrollment enrollment, String stepActionId) {
-        return PlanDefinitionParser.mustStepIds(enrollment.protocol().steps()).contains(stepActionId);
-    }
-
-    /** Whether a step instance's completion time may be compared with {@code work}'s: both clinical. */
-    private Predicate<StepInstance> comparableWith(StepInstance work) {
-        return stepInstance -> clinicalTimeEvidence.bothClinical(work, stepInstance);
-    }
-
-    /** Whether {@code predecessor} is one of {@code predecessorId}'s step instances that count for {@code successor}. */
-    private boolean countsFor(Enrollment enrollment, String predecessorId, StepInstance predecessor,
-                              StepInstance successor) {
-        return stepInstanceScope.stepInstancesInScope(enrollment, predecessorId, successor.getStepGroupInstance())
-                .stream().anyMatch(stepInstance -> stepInstance.getId().equals(predecessor.getId()));
-    }
-
-    private static List<String> incompletePrerequisites(Deviation deviation) {
-        List<String> ids = new ArrayList<>();
-        JsonNode metadata = deviation.getMetadata();
-        JsonNode listed = metadata != null ? metadata.get("incompletePrerequisites") : null;
-        if (listed != null && listed.isArray()) {
-            for (JsonNode id : listed) {
-                ids.add(id.asString());
-            }
-        }
-        return ids;
-    }
-
-    /** The deviation's metadata as a map, keys in their stored order, values as stored. */
-    private static Map<String, Object> metadataOf(Deviation deviation) {
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        if (deviation.getMetadata() != null) {
-            for (Map.Entry<String, JsonNode> field : deviation.getMetadata().properties()) {
-                metadata.put(field.getKey(), field.getValue());
-            }
-        }
-        return metadata;
+        intelligenceActionEvaluator.evaluateOnDeviation(completedStepInstance, deviation);
     }
 }

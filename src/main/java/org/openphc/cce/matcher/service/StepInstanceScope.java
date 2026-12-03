@@ -9,13 +9,11 @@ import org.openphc.cce.common.repository.StepGroupInstanceRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Predicate;
 
 /**
  * Which of a step's instances count for work in a group instance. A step that repeats with its group has
@@ -72,37 +70,6 @@ public class StepInstanceScope {
                                               StepGroupInstance fromGroupInstance) {
         return stepInstancesInScope(enrollment, stepActionId, fromGroupInstance).stream()
                 .anyMatch(StepInstanceScope::isOutstanding);
-    }
-
-    /**
-     * Whether {@code stepActionId} has a step instance that counts for {@code work} (where it completed)
-     * and had not been done by the time {@code work} was: still outstanding (see {@link #isOutstanding}),
-     * or completed after {@code work}'s {@code completed_at} — the latter only where
-     * {@code comparable} says the two completion times can be compared at all. The order check asks this
-     * of a completed step's predecessors, so the order steps were done in decides, not the order their
-     * events arrived in.
-     *
-     * @param comparable whether a completed step instance's {@code completed_at} may be compared with
-     *                   {@code work}'s — both genuine clinical times (see {@link ClinicalTimeEvidence});
-     *                   one that may not counts as done, as under the arrival-order rule
-     */
-    public boolean hasStepInstanceNotDoneBy(Enrollment enrollment, String stepActionId, StepInstance work,
-                                            Predicate<StepInstance> comparable) {
-        return stepInstancesInScope(enrollment, stepActionId, work.getStepGroupInstance()).stream()
-                .anyMatch(stepInstance -> isNotDoneBy(stepInstance, work.getCompletedAt(), comparable));
-    }
-
-    /**
-     * Whether a step instance had not been done by {@code at}: outstanding, or completed after it where
-     * its completion time is {@code comparable}. A completion with no recorded time, or a null
-     * {@code at}, cannot be placed after anything, so it counts as done.
-     */
-    static boolean isNotDoneBy(StepInstance stepInstance, OffsetDateTime at, Predicate<StepInstance> comparable) {
-        if (stepInstance.getStepStatus() == StepStatus.COMPLETED) {
-            return at != null && stepInstance.getCompletedAt() != null && stepInstance.getCompletedAt().isAfter(at)
-                    && comparable.test(stepInstance);
-        }
-        return isOutstanding(stepInstance);
     }
 
     /**

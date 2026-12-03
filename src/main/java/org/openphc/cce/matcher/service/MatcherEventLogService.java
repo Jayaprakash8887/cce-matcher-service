@@ -47,15 +47,6 @@ public class MatcherEventLogService {
         return eventLog;
     }
 
-    /**
-     * Record whether the event's occurrence time is a genuine clinical time (see
-     * {@link MatcherEventLog#getOccurredAtClinical}).
-     */
-    public void recordOccurredAtClinical(MatcherEventLog eventLog, boolean clinical) {
-        eventLog.setOccurredAtClinical(clinical);
-        eventLogRepository.save(eventLog);
-    }
-
     public void updateStatus(MatcherEventLog eventLog, ProcessingStatus status) {
         eventLog.setProcessingStatus(status);
         eventLogRepository.save(eventLog);
