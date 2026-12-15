@@ -44,6 +44,34 @@ class EventCodesExtractorTest {
     }
 
     @Test
+    void extractCodes_codingAsSingleObject_readAsOneCoding() {
+        // eBuzima's lab order: category.coding is one object, not an array (code is redacted by the emitter)
+        JsonNode event = toJsonNode(Map.of(
+                "resourceType", "ServiceRequest",
+                "status", "active",
+                "intent", "order",
+                "category", Map.of(
+                        "coding", Map.of("system", "http://snomed.info/sct", "code", "108252007",
+                                "display", "Laboratory procedure")
+                )
+        ));
+        List<CodePathTriple> codes = extractor.extractCodes(event);
+        assertTrue(codes.contains(new CodePathTriple("category", "http://snomed.info/sct", "108252007")), codes.toString());
+        assertTrue(codes.contains(new CodePathTriple("intent", "", "order")), codes.toString());
+    }
+
+    @Test
+    void extractCodes_codingAsSingleObjectInsideArray_readAsOneCoding() {
+        JsonNode event = toJsonNode(Map.of(
+                "resourceType", "ServiceRequest",
+                "category", List.of(Map.of(
+                        "coding", Map.of("system", "http://snomed.info/sct", "code", "363679005")))
+        ));
+        List<CodePathTriple> codes = extractor.extractCodes(event);
+        assertEquals(List.of(new CodePathTriple("category", "http://snomed.info/sct", "363679005")), codes);
+    }
+
+    @Test
     void extractCodes_multipleCodings() {
         JsonNode event = toJsonNode(Map.of(
                 "resourceType", "Observation",

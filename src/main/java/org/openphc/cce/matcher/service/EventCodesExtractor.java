@@ -28,6 +28,9 @@ public class EventCodesExtractor {
      *
      * <ul>
      *   <li>an object with a {@code coding} array is a CodeableConcept — each coding is read;</li>
+     *   <li>an object whose {@code coding} is a single object, not an array, is read as that one coding. eBuzima sends
+     *       {@code ServiceRequest.category} this way ({@code {"coding": {"system": …, "code": "108252007"}}}); without
+     *       this, a trigger on it could never match;</li>
      *   <li>an object with a {@code code} is a bare Coding (e.g. {@code Encounter.class}) — read directly;</li>
      *   <li>an array of either of those is read item by item;</li>
      *   <li>an array of objects with a {@code value} is an Identifier list (a lone object is not) — {@code system} and
@@ -79,6 +82,9 @@ public class EventCodesExtractor {
                     addCodePathTriple(path, coding, result);
                 }
             }
+        } else if (codingList != null && codingList.isObject()) {
+            // Not valid FHIR (coding is 0..*), but what eBuzima sends for ServiceRequest.category.
+            addCodePathTriple(path, codingList, result);
         } else if (isText(node.get("code"))) {
             addCodePathTriple(path, node, result);
         } else if (arrayItem && isText(node.get("value"))) {

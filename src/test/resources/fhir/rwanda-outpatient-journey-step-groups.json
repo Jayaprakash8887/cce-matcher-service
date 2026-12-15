@@ -275,7 +275,19 @@
                 {
                   "data": [
                     {
-                      "type": "ServiceRequest"
+                      "type": "ServiceRequest",
+                      "codeFilter": [
+                        {
+                          "code": [
+                            {
+                              "code": "108252007",
+                              "system": "http://snomed.info/sct",
+                              "display": "Laboratory procedure"
+                            }
+                          ],
+                          "path": "category"
+                        }
+                      ]
                     }
                   ],
                   "name": "lab-order-trigger",
@@ -405,7 +417,17 @@
                 {
                   "data": [
                     {
-                      "type": "MedicationRequest"
+                      "type": "MedicationRequest",
+                      "codeFilter": [
+                        {
+                          "code": [
+                            {
+                              "code": "order"
+                            }
+                          ],
+                          "path": "intent"
+                        }
+                      ]
                     }
                   ],
                   "name": "treatment-trigger",
